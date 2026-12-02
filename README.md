@@ -407,6 +407,18 @@ like the Theatre's `switch.theatre_projector`, its chip works like a TV's:
 
 A projector that isn't a screen keeps its plain toggle chip.
 
+### The Xbox remote: Harmony or the network
+
+An Xbox source's remote has a switch above it — **Harmony** or **Network**.
+Harmony sends the buttons as infrared through the source's hub, as its
+template says; Network sends them through Home Assistant's own Xbox
+integration (`remote.send_command` to its remote: A, B, X, Y, Up, Down,
+Left, Right, Nexus, View, Menu), with volume still on the receiver. The
+choice is remembered per browser. The integration's remote is found by
+itself; **Network remote (Xbox integration)** in the source's settings names
+another, and a template called `xbox_net` in Remotes replaces the built-in
+layout.
+
 ### Turning the screen on starts what was last on
 
 Tick **Turning the screen on starts what was last on** in Media & remotes

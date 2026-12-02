@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.168.0";
+const VERSION = "5.169.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -933,6 +933,64 @@ function remoteOffCard(spec, watch) {
  * the remote or at its off-state tile. */
 function remoteWatch(spec) {
   return (spec && (spec.when || spec.media_player || spec.remote || spec.entity)) || "";
+}
+
+/* The Xbox remote over the network: Home Assistant's own Xbox integration
+ * instead of a Harmony hub's infrared. Same layout as the Harmony one -
+ * back, home, menu, a d-pad with A in the middle, the four face buttons and
+ * the receiver's volume - but every button is remote.send_command on the
+ * Xbox's own remote entity, with the integration's names for them. Built
+ * in, so it needs nothing in _remotes.json; a template there called
+ * "xbox_net" replaces it. */
+const XBOX_NET_TEMPLATE = (() => {
+  const cmd = (c) => ({ action: "perform-action", perform_action: "remote.send_command",
+    target: { entity_id: "{{remote}}" }, data: { command: c } });
+  const btn = (name, icon, c, extra) => Object.assign({ type: "button", name, icon,
+    tap_action: cmd(c) }, extra || {});
+  const vol = (name, icon, svc) => ({ type: "button", name, icon,
+    tap_action: { action: "perform-action", perform_action: `media_player.${svc}`,
+      target: { entity_id: "{{volume}}" }, data: {} } });
+  return {
+    type: "custom:universal-remote-card",
+    title: "{{title}}",
+    remote_id: "{{remote}}",
+    rows: [["xnet_back", "xnet_home", "xnet_menu"], ["xnet_pad"],
+           [null, "xnet_y", null], ["xnet_x", null, "xnet_b"], [null, "xnet_a", null],
+           ["custom_volumedown", "custom_volumeup"]],
+    custom_actions: [
+      btn("xnet_back", "mdi:arrange-send-backward", "View"),
+      btn("xnet_home", "mdi:microsoft-xbox", "Nexus", { styles: ".icon { color:#107C11 !important; }" }),
+      btn("xnet_menu", "mdi:menu", "Menu"),
+      { type: "circlepad", name: "xnet_pad", tap_action: cmd("A"),
+        up: { tap_action: cmd("Up") }, down: { tap_action: cmd("Down") },
+        left: { tap_action: cmd("Left") }, right: { tap_action: cmd("Right") } },
+      btn("xnet_y", "mdi:alpha-y-circle", "Y", { styles: ".icon { color:#f5c400 !important; }" }),
+      btn("xnet_x", "mdi:alpha-x-circle", "X", { styles: ".icon { color:#1e88e5 !important; }" }),
+      btn("xnet_b", "mdi:alpha-b-circle", "B", { styles: ".icon { color:#e53935 !important; }" }),
+      btn("xnet_a", "mdi:alpha-a-circle", "A", { styles: ".icon { color:#43a047 !important; }" }),
+      vol("custom_volumedown", "mdi:volume-minus", "volume_down"),
+      vol("custom_volumeup", "mdi:volume-plus", "volume_up"),
+    ],
+  };
+})();
+
+/* The Xbox integration's remote for an Xbox source: the one the room names
+ * (net_remote), else the first remote Home Assistant's Xbox integration
+ * made. Empty when there is none, and then there's nothing to switch to. */
+function xboxNetRemote(spec, hass) {
+  if (!spec || spec.use !== "xbox") return "";
+  if (spec.net_remote) return spec.net_remote;
+  const ents = (hass && hass.entities) || {};
+  return Object.keys(ents).find((e) => e.startsWith("remote.") && ents[e].platform === "xbox") || "";
+}
+/* Which way this browser drives a source: "net" or "" (the template's own). */
+function remoteMode(key, v) {
+  const k = "charro-remote-mode:" + key;
+  try {
+    if (v === undefined) return localStorage.getItem(k) || "";
+    if (v) localStorage.setItem(k, v); else localStorage.removeItem(k);
+  } catch (err) { /* private window: just don't remember */ }
+  return v || "";
 }
 
 function remoteCards(r, templates) {
@@ -2492,6 +2550,7 @@ function blockCards(name, r, hass) {
       for (const e of [r.video.source_from, r.video.live_from]) if (e) driven.add(e);
       if (videoIsBasic(r.video)) for (const c of videoSimpleCards(r, hass)) push(c);
       else push({ type: "custom:charro-video-card", video: r.video,
+                  room: r.room || r.room_name || "",
                   templates: r._remotes || {},
                   music_powers: r.music_powers || [],
                   // full-page rooms draw on the dashboard photo with no
@@ -5769,6 +5828,7 @@ class CharroRoomCard extends CharroBase {
       ? new RoomPopup(want, m, this._hass,
                       (r, h) => (r.video && (r.video.displays || []).length)
                         ? [{ type: "custom:charro-video-card", video: r.video,
+                             room: r.room || r.room_name || "",
                              templates: r._remotes || {},
                              music_powers: r.music_powers || [],
                              tabs: false }]
@@ -7286,7 +7346,29 @@ class CharroVideoCard extends HTMLElement {
     const bar = this._volumeBar(d, spec);
     if (bar) this._out.appendChild(bar);
     if (spec.card) { add(spec.card); return; }
-    const tpl = this._templates[spec.use];
+    /* An Xbox can be driven two ways - Harmony's infrared, or the network
+     * through Home Assistant's Xbox integration - and a switch above its
+     * remote flips between them. Remembered per browser, per source. */
+    const net = xboxNetRemote(spec, h);
+    const modeKey = `${this._config.room || ""}:${src}`;
+    const useNet = !!net && remoteMode(modeKey) === "net";
+    if (net) {
+      const sw = document.createElement("div");
+      sw.className = "vrow vswap";
+      const b = document.createElement("button");
+      b.className = "vchip" + (useNet ? " sel" : "");
+      const ic = (x) => { const i = document.createElement("ha-icon"); i.setAttribute("icon", x); return i; };
+      const lbl = document.createElement("span");
+      lbl.textContent = useNet ? "Network" : "Harmony";
+      b.append(ic(useNet ? "mdi:wifi" : "mdi:remote"), lbl, ic("mdi:swap-horizontal"));
+      b.dataset.tip = useNet ? "Buttons go over the network, through the Xbox integration"
+                             : "Buttons go as infrared, through the Harmony hub";
+      b.dataset.tipDo = `Tap: switch to ${useNet ? "Harmony" : "the network"}`;
+      b.addEventListener("click", () => { remoteMode(modeKey, useNet ? "" : "net"); this._render(); });
+      sw.appendChild(b);
+      this._out.appendChild(sw);
+    }
+    const tpl = useNet ? (this._templates.xbox_net || XBOX_NET_TEMPLATE) : this._templates[spec.use];
     if (!tpl) {
       const n = document.createElement("div");
       n.className = "vnote";
@@ -7297,6 +7379,7 @@ class CharroVideoCard extends HTMLElement {
     }
     // the display's own volume, so the buttons act on the screen you're at
     const vars = { title: spec.title || src, ...harmonyAlias(spec),
+                   ...(useNet ? { remote: net, media_player: spec.net_player || spec.media_player || "" } : {}),
                    display: d.name,
                    display_media: displayMedia(d, spec),
                    volume: volumeFor(d, spec),
@@ -15977,6 +16060,18 @@ class CharroRoomsEditor extends HTMLElement {
         "it blank and each screen\u2019s remote uses that screen\u2019s own " +
         "Volume field instead.";
       row.appendChild(svol);
+      /* An Xbox's second way in: its remote switches between the Harmony
+       * hub above and this, the Xbox integration, over the network. */
+      if (spec.use === "xbox") {
+        const found = xboxNetRemote({ use: "xbox" }, this._hass);
+        const nr = ent("Network remote (Xbox integration)", spec.net_remote, ["remote"], (s2) => {
+          if (s2) spec.net_remote = s2; else delete spec.net_remote; },
+          found ? `blank: ${found}` : "remote.xbox");
+        nr.title = "The Xbox remote gets a switch between infrared through the Harmony hub and "
+          + "the network through Home Assistant\u2019s Xbox integration. Blank finds the "
+          + "integration\u2019s remote by itself.";
+        row.appendChild(nr);
+      }
 
       /* Whatever else this template asks for, taken from the template. A
        * device is one of the names its remote reports, so it gets that
