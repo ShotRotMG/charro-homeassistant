@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.167.0";
+const VERSION = "5.168.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -15401,6 +15401,26 @@ class CharroRoomsEditor extends HTMLElement {
     });
     keep.append(keepTxt, keepBox);
     box.appendChild(keep);
+
+    /* Also server side: turning the screen on - from here, a Harmony
+     * button or the projector's own remote - starts whatever the receiver
+     * was last on, so GAME brings the Xbox up with it. */
+    const sl = document.createElement("label");
+    sl.className = "vfield";
+    sl.title = "When the screen comes on, the source on the receiver's last input is started "
+      + "too (the Xbox if it was on GAME) using that source's own Turn on action, or PowerOn "
+      + "through its Harmony hub. Something already on is left alone.";
+    const slTxt = document.createElement("span");
+    slTxt.textContent = "Turning the screen on starts what was last on";
+    const slBox = document.createElement("input");
+    slBox.type = "checkbox";
+    slBox.checked = !!v.start_last;
+    slBox.addEventListener("change", () => {
+      if (slBox.checked) v.start_last = true; else delete v.start_last;
+      this._renderPreview();
+    });
+    sl.append(slTxt, slBox);
+    box.appendChild(sl);
 
     const vb = document.createElement("label");
     vb.className = "vfield";

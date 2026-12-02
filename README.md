@@ -407,6 +407,17 @@ like the Theatre's `switch.theatre_projector`, its chip works like a TV's:
 
 A projector that isn't a screen keeps its plain toggle chip.
 
+### Turning the screen on starts what was last on
+
+Tick **Turning the screen on starts what was last on** in Media & remotes
+(`video.start_last: true`). When the screen comes on — however it was
+switched — the integration waits ten seconds, reads the receiver's input
+(or the last one it reported, remembered across restarts), and starts the
+source that lives there: GAME starts the Xbox. It uses that source's own
+**Turn on** actions (`do`), or `PowerOn` through its Harmony hub for a
+device only a hub can reach. A device that's already on is left alone, and
+nothing starts if the screen went off again within the ten seconds.
+
 ### Screen and receiver, on and off together
 
 Tick **Keep the receiver on and off with the screen** in Media & remotes

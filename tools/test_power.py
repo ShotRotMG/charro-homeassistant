@@ -18,7 +18,8 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "custom_components", "charro"))
 import const  # noqa: E402
 
-WANT = ("_screen_power", "_power_pairs", "_power_is_on", "_power_follow", "CharroPowerKeeper")
+WANT = ("_screen_power", "_power_pairs", "_power_is_on", "_power_follow", "CharroPowerKeeper",
+        "_start_specs", "_source_for_input", "_start_calls")
 src = io.open(os.path.join(ROOT, "custom_components", "charro", "__init__.py"), encoding="utf-8").read()
 tree = ast.parse(src)
 picked = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in WANT]
@@ -55,7 +56,8 @@ class Log:
 ns = {"HomeAssistant": object, "Any": object, "callback": lambda f: f,
       "event": FakeEvent, "time": FakeTime, "_LOGGER": Log(),
       "POWER_OFF_STATES": const.POWER_OFF_STATES, "POWER_DEAD_STATES": const.POWER_DEAD_STATES,
-      "KEEP_QUIET_SECONDS": const.KEEP_QUIET_SECONDS, "KEEP_RETRY_SECONDS": const.KEEP_RETRY_SECONDS}
+      "KEEP_QUIET_SECONDS": const.KEEP_QUIET_SECONDS, "KEEP_RETRY_SECONDS": const.KEEP_RETRY_SECONDS,
+      "START_DELAY_SECONDS": const.START_DELAY_SECONDS}
 exec(compile(ast.Module(body=picked, type_ignores=[]), "<charro>", "exec"), ns)
 
 fails = []
@@ -101,8 +103,9 @@ eq(f("on", "unknown"), None, "nor unknown")
 
 
 class State:
-    def __init__(self, s):
+    def __init__(self, s, attrs=None):
         self.state = s
+        self.attributes = attrs or {}
 
 
 class States(dict):
@@ -111,11 +114,15 @@ class States(dict):
 
 
 calls = []
+started = []
 
 
 class Services:
-    def async_call(self, domain, svc, data, blocking=False):
-        calls.append((domain, svc, data["entity_id"]))
+    def async_call(self, domain, svc, data, blocking=False, target=None):
+        if target is not None or "entity_id" not in data:
+            started.append((domain, svc, data, target))
+        else:
+            calls.append((domain, svc, data["entity_id"]))
         return None
 
 
@@ -196,6 +203,67 @@ eq(len(calls), n, "already on at the check: nothing more")
 
 k.stop()
 eq(subs, [], "stop() drops the subscription")
+
+print("-- turning the screen on starts what was last on --")
+XB = "media_player.xbox"
+START = {"room_name": "Theatre", "receiver_entity": RX, "video": {
+    "keep_together": True, "start_last": True, "source_from": RX,
+    "displays": [{"name": "Theatre", "screen": PJ, "volume": RX}],
+    "sources": {
+        "XBOX": {"title": "Xbox", "input": "GAME", "live_input": "GAME", "media_player": XB,
+                 "do": [{"action": "media_player.turn_on", "target": {"device_id": "xbox1"}, "data": {}}]},
+        "Dish": {"title": "Dish", "input": "SAT", "hub": "remote.theatre_harmonyhub", "device": "Joey DVR IR"}}}}
+specs = ns["_start_specs"]({"theatre": START})
+eq(list(specs), [PJ], "the projector is a screen that starts its last source")
+eq(ns["_start_specs"]({"theatre": THEATRE}), {}, "only where the room asks")
+eq(ns["_source_for_input"](START["video"]["sources"], "GAME")["title"], "Xbox", "GAME is the Xbox")
+eq(ns["_start_calls"](START["video"]["sources"]["Dish"]),
+   [("remote", "send_command", {"device": "Joey DVR IR", "command": "PowerOn"},
+     {"entity_id": "remote.theatre_harmonyhub"})], "a hub-only device gets PowerOn through the hub")
+
+
+class Hass2(Hass):
+    async def async_add_executor_job(self, fn, *a):
+        return {"rooms": {"theatre": START}}
+
+
+hass2 = Hass2()
+hass2.states[PJ] = State("off")
+hass2.states[RX] = State("on", {"source": "GAME"})
+hass2.states[XB] = State("off")
+subs.clear(); timers.clear(); calls.clear(); started.clear()
+k2 = ns["CharroPowerKeeper"](hass2, "/x")
+asyncio.run(k2.async_rescan())
+eq(k2._last, {RX: "GAME"}, "it knows the receiver was last on GAME")
+
+
+def change2(eid, old, new, attrs=None):
+    hass2.states[eid] = State(new, attrs)
+    k2._on_state(Ev2(eid, old, new, attrs))
+
+
+class Ev2:
+    def __init__(self, eid, old, new, attrs=None):
+        self.data = {"entity_id": eid, "old_state": State(old), "new_state": State(new, attrs)}
+
+
+change2(RX, "on", "off")                          # the receiver goes to standby, input unknown
+hass2.states[RX] = State("off")
+clock[0] += 100
+change2(PJ, "off", "on")
+when, cb = [t for t in timers if t[0] - clock[0] == const.START_DELAY_SECONDS][-1]
+cb(None)
+eq(started, [("media_player", "turn_on", {}, {"device_id": "xbox1"})],
+   "projector on with GAME last: the Xbox is started")
+started.clear()
+hass2.states[XB] = State("on")
+cb(None)
+eq(started, [], "an Xbox that's already on is left alone")
+hass2.states[XB] = State("off")
+hass2.states[PJ] = State("off")
+cb(None)
+eq(started, [], "and nothing starts if the screen went off again before the delay")
+k2.stop()
 
 print("\n%s" % ("%d FAILED" % len(fails) if fails else "all passed"))
 sys.exit(1 if fails else 0)

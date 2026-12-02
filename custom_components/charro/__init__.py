@@ -45,6 +45,7 @@ from .const import (
     BUNDLE,
     KEEP_QUIET_SECONDS,
     KEEP_RETRY_SECONDS,
+    START_DELAY_SECONDS,
     POWER_DEAD_STATES,
     POWER_OFF_STATES,
     DOMAIN,
@@ -1175,7 +1176,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Screens and receivers kept together. Its own subscription, so a room
     # saved without keep_together costs nothing.
-    keeper = CharroPowerKeeper(hass, _rooms_dir(hass))
+    keeper = CharroPowerKeeper(hass, _rooms_dir(hass), Store(hass, 1, f"{DOMAIN}_last_source"))
     await keeper.async_rescan()
     store["keeper"] = keeper
 
@@ -1507,6 +1508,61 @@ def _power_pairs(rooms: dict) -> list[tuple[str, str, str]]:
     return out
 
 
+def _start_specs(rooms: dict) -> dict[str, tuple[str, dict]]:
+    """Screens whose room asks for "start what was last on": screen power ->
+    (the receiver whose input says what that was, the room's sources).
+    Same receiver choice as _power_pairs, so the two agree."""
+    out: dict[str, tuple[str, dict]] = {}
+    for _key, r in (rooms or {}).items():
+        if not isinstance(r, dict):
+            continue
+        v = r.get("video")
+        if not isinstance(v, dict) or not v.get("start_last"):
+            continue
+        for d in v.get("displays") or []:
+            if not isinstance(d, dict):
+                continue
+            p = _screen_power(d)
+            sel = d.get("source_from") or v.get("source_from") or d.get("source") or ""
+            cands = [d.get("live_from"), v.get("live_from"), sel, d.get("volume"),
+                     r.get("receiver_entity")]
+            rx = next((c for c in cands if isinstance(c, str)
+                       and c.startswith("media_player.") and c != p), "")
+            if p and rx:
+                out[p] = (rx, v.get("sources") or {})
+    return out
+
+
+def _source_for_input(sources: dict, inp: str | None) -> dict | None:
+    """The source that lives on this receiver input (GAME -> Xbox)."""
+    if not inp:
+        return None
+    for spec in (sources or {}).values():
+        if isinstance(spec, dict) and inp in (spec.get("input"), spec.get("live_input")):
+            return spec
+    return None
+
+
+def _start_calls(spec: dict) -> list[tuple[str, str, dict, dict]]:
+    """What starting a source means: its own "do" actions, or - for a
+    device that only a Harmony hub can reach - PowerOn through the hub.
+    Each is (domain, service, data, target)."""
+    out = []
+    for act in spec.get("do") or []:
+        if not isinstance(act, dict):
+            continue
+        name = act.get("action") or act.get("service") or ""
+        if "." not in name:
+            continue
+        domain, service = name.split(".", 1)
+        out.append((domain, service, dict(act.get("data") or {}), dict(act.get("target") or {})))
+    if not out and spec.get("hub") and spec.get("device"):
+        out.append(("remote", "send_command",
+                    {"device": spec["device"], "command": spec.get("on_command") or "PowerOn"},
+                    {"entity_id": spec["hub"]}))
+    return out
+
+
 def _power_is_on(state: str | None) -> bool | None:
     """True on, False off, None for a state that says nothing about power."""
     s = (state or "").lower()
@@ -1527,10 +1583,15 @@ def _power_follow(leader_state: str | None, partner_state: str | None) -> str | 
 class CharroPowerKeeper:
     """Holds every keep_together pair in step."""
 
-    def __init__(self, hass: HomeAssistant, path: str) -> None:
+    def __init__(self, hass: HomeAssistant, path: str, store=None) -> None:
         self.hass = hass
         self.path = path
         self.partners: dict[str, set[str]] = {}
+        # "start what was last on": screen -> (receiver, sources), and each
+        # receiver's last input, kept across restarts in .storage
+        self.starts: dict[str, tuple[str, dict]] = {}
+        self._last: dict[str, str] = {}
+        self._store = store
         self._quiet: dict[str, float] = {}
         self._unsub = None
         self._timers: list = []
@@ -1542,12 +1603,23 @@ class CharroPowerKeeper:
             partners.setdefault(p, set()).add(rx)
             partners.setdefault(rx, set()).add(p)
         self.partners = partners
+        self.starts = _start_specs(data.get("rooms") or {})
+        if self._store is not None and not self._last:
+            kept = await self._store.async_load()
+            if isinstance(kept, dict):
+                self._last = {k: v for k, v in kept.items() if isinstance(v, str)}
+        for rx, _src in self.starts.values():
+            st = self.hass.states.get(rx)
+            src = st.attributes.get("source") if st is not None else None
+            if src:
+                self._last[rx] = src
+        watch = set(partners) | set(self.starts) | {rx for rx, _ in self.starts.values()}
         if self._unsub:
             self._unsub()
             self._unsub = None
-        if partners:
+        if watch:
             self._unsub = event.async_track_state_change_event(
-                self.hass, sorted(partners), self._on_state)
+                self.hass, sorted(watch), self._on_state)
         _LOGGER.debug("charro: keeping %s screen/receiver pairs together",
                       len(partners) // 2)
 
@@ -1565,12 +1637,26 @@ class CharroPowerKeeper:
         new = ev.data.get("new_state")
         if old is None or new is None:
             return
+        eid = ev.data["entity_id"]
+        # remember each watched receiver's input while it says one
+        src = new.attributes.get("source") if hasattr(new, "attributes") else None
+        if src and any(eid == rx for rx, _ in self.starts.values()) and self._last.get(eid) != src:
+            self._last[eid] = src
+            if self._store is not None:
+                self._store.async_delay_save(lambda: dict(self._last), 10)
         was, now = _power_is_on(old.state), _power_is_on(new.state)
+        # a screen coming on starts what its receiver was last on - checked
+        # before the echo guard, since the keeper itself may have just
+        # switched this screen on to match the receiver
+        if eid in self.starts and was is False and now is True:
+            self._timers = self._timers[-20:]
+            self._timers.append(event.async_call_later(
+                self.hass, START_DELAY_SECONDS,
+                callback(lambda _n, p=eid: self._start_last(p))))
         # only a real on/off - playing to paused, or a trip through
         # unavailable, is not a reason to move anything
         if was is None or now is None or was == now:
             return
-        eid = ev.data["entity_id"]
         if time.monotonic() < self._quiet.get(eid, 0):
             return                                   # our own command, landing
         for other in self.partners.get(eid, ()):
@@ -1578,6 +1664,30 @@ class CharroPowerKeeper:
             act = _power_follow(new.state, st.state if st else None)
             if act:
                 self._command(other, act, eid, retry=True)
+
+    @callback
+    def _start_last(self, screen: str) -> None:
+        """Start the source on the receiver's last input - the Xbox if it
+        was on GAME - unless the screen went off again, or that device is
+        already on (someone picked it on the card, which starts it itself)."""
+        scr = self.hass.states.get(screen)
+        if scr is None or _power_is_on(scr.state) is not True:
+            return
+        rx, sources = self.starts.get(screen, ("", {}))
+        st = self.hass.states.get(rx)
+        inp = (st.attributes.get("source") if st is not None else None) or self._last.get(rx)
+        spec = _source_for_input(sources, inp)
+        if spec is None:
+            return
+        mp = spec.get("media_player")
+        cur = self.hass.states.get(mp) if mp else None
+        if cur is not None and _power_is_on(cur.state) is True:
+            return
+        for domain, service, data, target in _start_calls(spec):
+            _LOGGER.info("charro: %s on, starting %s (%s.%s)", screen,
+                         spec.get("title") or inp, domain, service)
+            self.hass.async_create_task(self.hass.services.async_call(
+                domain, service, data, blocking=False, target=target or None))
 
     def _command(self, eid: str, act: str, leader: str, retry: bool) -> None:
         self._quiet[eid] = time.monotonic() + KEEP_QUIET_SECONDS

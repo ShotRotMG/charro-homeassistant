@@ -209,3 +209,7 @@ KEEP_QUIET_SECONDS = 15
 # A projector cooling down ignores "on" for a minute or more, so a command
 # that hasn't landed is sent once more after this long, if still wanted.
 KEEP_RETRY_SECONDS = 90
+# A screen that comes on starts its last source after this long: time for
+# the receiver to wake and report its input, and for a source picked on the
+# card to have started itself, so it isn't started twice.
+START_DELAY_SECONDS = 10
