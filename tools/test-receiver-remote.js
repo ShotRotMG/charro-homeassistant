@@ -68,6 +68,24 @@ async function render(h, v) {
   const c3 = await render(o3.h, o3.v);
   ok(!c3._wrap.querySelector(".vrx"), "a room that doesn't ask gets no receiver section");
 
+
+  console.log("-- swapping the receiver --");
+  const DEN = ["CBL/SAT", "DVD", "Blu-ray", "Game", "Media Player", "TV Audio", "Bluetooth", "AUX1"];
+  eq(["SAT", "GAME", "DVD", "STRM"].map((n) => T.rxGuessInput(n, DEN)), ["CBL/SAT", "Game", "DVD", "Media Player"],
+    "the Pioneer's inputs guessed as the Denon's");
+  const OLD = "media_player.vsx_lx305", NEW = "media_player.denon_avr_x1700h";
+  const room = { receiver_entity: OLD, video: { source_from: OLD, volume_display: "db", volume_db_min: -82,
+    displays: [{ name: "Theatre", screen: PJ, volume: OLD }],
+    sources: { Dish: { input: "SAT", live_input: "SAT" }, XBOX: { input: "GAME", live_input: "GAME" },
+      SuperBox: { input: "STRM", volume: OLD } } } };
+  const n = T.receiverSwap(room, OLD, NEW, { SAT: "CBL/SAT", GAME: "Game", STRM: "Media Player" });
+  eq(n, 4, "four places named the old receiver");
+  eq([room.receiver_entity, room.video.source_from, room.video.displays[0].volume, room.video.sources.SuperBox.volume],
+    [NEW, NEW, NEW, NEW], "all four now name the Denon");
+  eq([room.video.sources.Dish.input, room.video.sources.Dish.live_input, room.video.sources.XBOX.input,
+    room.video.sources.SuperBox.input], ["CBL/SAT", "CBL/SAT", "Game", "Media Player"], "and each source its new input");
+  ok(!("volume_db_min" in room.video) && room.video.volume_display === "db",
+    "the old receiver's dB ends go; dB display stays, with the Denon's own scale");
   console.log(fails ? "\n" + fails + " FAILED" : "\nall passed");
   process.exit(fails ? 1 : 0);
 })();

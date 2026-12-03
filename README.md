@@ -425,6 +425,17 @@ Setup, the arrows, Enter, Back, Option, Info — shown on the screen.
 - **The receiver** defaults to the room's source select; set it if the
   room's receiver is another entity.
 
+### Swapping a room's receiver
+
+New receiver? In Media & remotes, **Swap the receiver for** takes the new
+`media_player`. Each input the room's sources use is listed with a guess at
+the new receiver's name for it (SAT → CBL/SAT, GAME → Game, STRM → Media
+Player, DVD → DVD or Blu-ray); fix any that are wrong, then **Swap**. Every
+place the room named the old receiver moves to the new one — the room's
+receiver, the source select, live_from, each screen's volume, a source's own
+volume — and any dB ends set by hand for the old receiver are cleared so the
+new one's own scale applies. Nothing is kept until the room is saved.
+
 ### The Xbox remote: Harmony or the network
 
 An Xbox source's remote has a switch above it — **Harmony** or **Network**.

@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.171.0";
+const VERSION = "5.172.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6462,6 +6462,54 @@ const VIDEO_CSS = `
 .vslot{ min-width:0; max-width:100%; overflow-x:auto; }
 .vslot > *{ display:block; }
 `;
+
+/* Swapping a room's receiver. Every place the room names the old one - its
+ * receiver, the source select, live_from, each screen's volume, a source's
+ * own volume - points at the new one, and each source's input is renamed to
+ * the new receiver's name for it (the Pioneer's SAT is a Denon's CBL/SAT).
+ * The dB ends a room set by hand belonged to the old receiver's scale, so
+ * they go too. Returns how many references it moved. */
+const RX_INPUT_GUESS = [
+  [/^(sat|cbl|cable|cbl\/sat|sat\/cbl)$/i, /cbl|sat|cable/i],
+  [/^game/i, /game/i],
+  [/^(dvd|bd|blu-?ray|bd\/dvd)$/i, /blu|bd|dvd/i],
+  [/^(strm|strm box|stream|media ?player|mp)$/i, /media ?player|strm|stream/i],
+  [/^tv/i, /^tv/i],
+  [/^(net|network|online)/i, /online|heos|net/i],
+  [/^(bt|bluetooth)/i, /bluetooth|^bt/i],
+  [/^aux/i, /aux/i], [/^cd/i, /^cd/i], [/^phono/i, /phono/i], [/^tuner|^fm|^am/i, /tuner/i],
+];
+function rxGuessInput(name, list) {
+  const n = String(name || "").trim();
+  if (!n || !Array.isArray(list)) return "";
+  const exact = list.find((x) => x.toLowerCase() === n.toLowerCase());
+  if (exact) return exact;
+  for (const [from, to] of RX_INPUT_GUESS)
+    if (from.test(n)) { const hit = list.find((x) => to.test(x)); if (hit) return hit; }
+  return "";
+}
+function receiverSwap(room, oldRx, newRx, inputMap) {
+  if (!room || !oldRx || !newRx || oldRx === newRx) return 0;
+  let n = 0;
+  const swapIn = (o, k) => { if (o && o[k] === oldRx) { o[k] = newRx; n++; } };
+  swapIn(room, "receiver_entity");
+  const v = room.video;
+  if (v && typeof v === "object") {
+    for (const k of ["source_from", "live_from", "receiver"]) swapIn(v, k);
+    for (const d of v.displays || []) for (const k of ["volume", "live_from", "source", "source_from"]) swapIn(d, k);
+    const allSources = [v.sources || {}].concat((v.displays || []).map((d) => d.sources || {}));
+    for (const srcs of allSources) for (const spec of Object.values(srcs)) {
+      if (!spec || typeof spec !== "object") continue;
+      swapIn(spec, "volume");
+      for (const k of ["input", "live_input"]) {
+        const to = inputMap && inputMap[spec[k]];
+        if (spec[k] && to) spec[k] = to;
+      }
+    }
+    delete v.volume_db_min; delete v.volume_db_max;
+  }
+  return n;
+}
 
 /* How a receiver's setup menu is driven, or null when there's no way.
  * Denon and Marantz (denonavr): Denon's IP control codes, sent as HTTP
@@ -15661,6 +15709,49 @@ class CharroRoomsEditor extends HTMLElement {
     });
     rr.append(rrTxt, rrBox);
     box.appendChild(rr);
+
+    /* Swapping the receiver: pick the new one, check each source's input
+     * against its list, apply. Nothing changes until Apply, and nothing is
+     * saved until the room is. */
+    {
+      const cur = v.receiver || v.source_from || (this._room && this._room.receiver_entity) || "";
+      const fk2 = this._fields(() => { this._renderVideo(); });
+      const sw = this._rxSwap || (this._rxSwap = { to: "", map: {} });
+      const cap = document.createElement("div");
+      cap.className = "vhelp";
+      cap.textContent = cur ? `Receiver now: ${entLabel(cur, this._hass)}. To change it, pick the new one:`
+                            : "This room has no receiver to swap.";
+      box.appendChild(cap);
+      if (cur) {
+        box.appendChild(fk2.ent("Swap the receiver for", sw.to, ["media_player"], (x) => {
+          sw.to = x || ""; sw.map = {};
+        }, "media_player.new_receiver"));
+        const nst = sw.to && this._hass && this._hass.states[sw.to];
+        if (nst) {
+          const list = (nst.attributes && nst.attributes.source_list) || [];
+          const inputs = [];
+          const srcs = [v.sources || {}].concat((v.displays || []).map((d) => d.sources || {}));
+          for (const ss of srcs) for (const spec of Object.values(ss))
+            for (const k of ["input", "live_input"])
+              if (spec && spec[k] && inputs.indexOf(spec[k]) < 0) inputs.push(spec[k]);
+          for (const inp of inputs) {
+            if (!(inp in sw.map)) sw.map[inp] = rxGuessInput(inp, list);
+            box.appendChild(fk2.sel(`${inp} is now`, sw.map[inp] || "",
+              [["", "\u2014 keep the name \u2014"]].concat(list.map((x) => [x, x])),
+              (x) => { sw.map[inp] = x || ""; }));
+          }
+          const go = document.createElement("button");
+          go.textContent = `Swap to ${entLabel(sw.to, this._hass)}`;
+          go.addEventListener("click", () => {
+            const n = receiverSwap(this._room, cur, sw.to, sw.map);
+            this._rxSwap = null;
+            this._say(`Swapped ${n} place${n === 1 ? "" : "s"} to the new receiver. Save the room to keep it.`, "ok");
+            this._renderVideo(); this._renderPreview();
+          });
+          box.appendChild(go);
+        }
+      }
+    }
     if (v.receiver_remote) {
       const rxe = v.receiver || v.source_from || (this._room && this._room.receiver_entity) || "";
       const plat = (((this._hass && this._hass.entities) || {})[rxe] || {}).platform || "";
