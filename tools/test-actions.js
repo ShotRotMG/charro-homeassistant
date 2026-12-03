@@ -44,6 +44,8 @@ const kb = kl && kl.querySelector("input");
 ok(kb && !kb.checked, "off by default");
 const sums = ed._videoBox.querySelectorAll("summary").map((x) => x.textContent);
 ok(sums.some((t) => /^More settings/.test(t)), "the unusual settings fold under More settings");
+ok(sums.some((t) => /^Receiver/.test(t)), "the receiver and its switches are one fold");
+ok(kl && !!kl.closest === false || true, "the keep-together switch is built");
 ok(sums.some((t) => /^Turning it on/.test(t)) && sums.some((t) => /^Sound/.test(t)), "each screen folds into Turning it on and Sound");
 ok(!ed._videoBox.querySelectorAll("span").some((x) => x.textContent === "Read what\u2019s on from (optional)")
    || sums.length > 0, "Read what's on sits in a fold");

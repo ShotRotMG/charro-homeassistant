@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.180.0";
+const VERSION = "5.181.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -15825,10 +15825,10 @@ class CharroRoomsEditor extends HTMLElement {
     });
     const set = (k) => (s) => { if (s) r[k] = s; else delete r[k]; };
     if (more) {
-      const cap0 = document.createElement("div");
-      cap0.className = "vcap";
-      cap0.textContent = "Receiver";
-      box.appendChild(cap0);
+      const rxF = this._vFold("video:rx", "Receiver", true);
+      box.appendChild(rxF.wrap);
+      this._rxBody = rxF.body;
+      box = rxF.body;
       const v = r.video;
       const cur = r.receiver_entity
         || [v && v.receiver, v && v.source_from].find((x) => x && x.startsWith("media_player.")) || "";
@@ -15836,7 +15836,7 @@ class CharroRoomsEditor extends HTMLElement {
       const sw = this._rxSwap;              // { to, map } while a swap is being checked
       const opts = [["", "\u2014 none \u2014"]].concat(receiverChoices(this._hass, cur))
         .concat([["__other", "Another media player\u2026"]]);
-      const rx = pickField("Receiver", sw ? sw.to : (this._rxOther ? "__other" : cur),
+      const rx = pickField("Receiver", this._rxOther ? "__other" : cur,
         opts.map(([id]) => id), (val) => {
           this._rxOther = val === "__other";
           if (this._rxOther) { this._rxSwap = null; redraw(); return; }
@@ -15863,6 +15863,25 @@ class CharroRoomsEditor extends HTMLElement {
       /* Picking a different receiver is a swap: each input the sources use
        * is matched to the new one's list (guessed, changeable), and nothing
        * moves until Switch. */
+      /* Swapping lives in its own fold inside this one. Picking a different
+       * receiver above opens it with that receiver chosen. */
+      if (cur) {
+        const swF = this._vFold("video:rx:swap", "Swap the receiver", false, sw ? "set" : "");
+        if (sw) swF.wrap.open = true;
+        box.appendChild(swF.wrap);
+        const choices = receiverChoices(this._hass, cur).filter(([id]) => id !== cur);
+        const to = pickField("Swap to", sw ? sw.to : "", choices.map(([id]) => id), (val) => {
+          this._rxSwap = val ? { to: val, map: {} } : null;
+          redraw();
+        });
+        const tdd = to.querySelector ? to.querySelector("select") : null;
+        if (tdd) for (const o of tdd.children || []) {
+          const hit = choices.find(([id]) => id === o.value);
+          if (hit) o.textContent = hit[1];
+        }
+        swF.body.appendChild(to);
+        this._swapBody = swF.body;
+      }
       if (sw && sw.to) {
         const pane = document.createElement("div");
         pane.className = "vswap";
@@ -15909,8 +15928,9 @@ class CharroRoomsEditor extends HTMLElement {
         bar.className = "vmorerow";
         bar.append(go, no);
         pane.appendChild(bar);
-        box.appendChild(pane);
+        (this._swapBody || box).appendChild(pane);
       }
+      this._swapBody = null;
       for (const [k, domains] of [["tv_entity", ["media_player"]],
                                   ["projector_entity", ["switch", "media_player", "light"]]]) {
         const f = ent(ROOM_LABELS[k], r[k], domains, set(k));
@@ -16046,6 +16066,7 @@ class CharroRoomsEditor extends HTMLElement {
     basic.append(basicTxt, basicBox);
     more.appendChild(basic);
 
+    const rxb = this._rxBody || box;
     /* Kept in step by the integration, server side, so it holds however
      * the gear is switched - Harmony, the receiver's own remote, a keypad,
      * an automation - and with no dashboard open. */
@@ -16064,7 +16085,7 @@ class CharroRoomsEditor extends HTMLElement {
       this._renderPreview();
     });
     keep.append(keepTxt, keepBox);
-    box.appendChild(keep);
+    rxb.appendChild(keep);
 
     /* Also server side: turning the screen on - from here, a Harmony
      * button or the projector's own remote - starts whatever the receiver
@@ -16084,7 +16105,7 @@ class CharroRoomsEditor extends HTMLElement {
       this._renderPreview();
     });
     sl.append(slTxt, slBox);
-    box.appendChild(sl);
+    rxb.appendChild(sl);
 
     /* The receiver's own remote under the source remote: inputs, listening
      * modes and its setup menu. A Denon/Marantz does the menu over the
@@ -16104,7 +16125,7 @@ class CharroRoomsEditor extends HTMLElement {
       this._renderVideo(); this._renderPreview();
     });
     rr.append(rrTxt, rrBox);
-    box.appendChild(rr);
+    rxb.appendChild(rr);
 
     if (v.receiver_remote) {
       const rxe = v.receiver || v.source_from || (this._room && this._room.receiver_entity) || "";
@@ -16117,16 +16138,16 @@ class CharroRoomsEditor extends HTMLElement {
         const n = document.createElement("div");
         n.className = "vhelp";
         n.textContent = "A Denon/Marantz: its menu, arrows, Enter and Back go straight over the network.";
-        box.appendChild(n);
+        rxb.appendChild(n);
       } else {
         const hubs = Object.keys((this._hass && this._hass.states) || {}).filter((e) => e.startsWith("remote.")
           && Array.isArray((this._hass.states[e].attributes || {}).devices_list));
-        box.appendChild(fk.sel("Its menu through the Harmony hub", v.receiver_hub || "",
+        rxb.appendChild(fk.sel("Its menu through the Harmony hub", v.receiver_hub || "",
           [["", "\u2014 none: inputs and modes only \u2014"]].concat(hubs.map((e) => [e, entLabel(e, this._hass)])),
           (x) => { if (x) v.receiver_hub = x; else { delete v.receiver_hub; delete v.receiver_device; } }));
         if (v.receiver_hub) {
           const devs = hubDevices(this._hass, v.receiver_hub);
-          box.appendChild(fk.sel("\u2026 its device on that hub", v.receiver_device || "",
+          rxb.appendChild(fk.sel("\u2026 its device on that hub", v.receiver_device || "",
             [["", "\u2014 pick \u2014"]].concat(devs.map((d2) => [d2, d2])),
             (x) => { if (x) v.receiver_device = x; else delete v.receiver_device; }));
         }
@@ -16145,10 +16166,10 @@ class CharroRoomsEditor extends HTMLElement {
       this._renderPreview();
     });
     vb.append(vbTxt, vbBox);
-    box.appendChild(vb);
+    rxb.appendChild(vb);
     if (v.volume_bar === true) {
       const fk = this._fields(changed);
-      box.appendChild(fk.sel("Volume shows as", v.volume_display || "",
+      rxb.appendChild(fk.sel("Volume shows as", v.volume_display || "",
         [["", "percent"], ["db", "decibels"]],
         (x) => { if (x) v.volume_display = x; else delete v.volume_display; },
         "Decibels are worked out from the percent - set the two ends to match the receiver's display."));
@@ -16160,15 +16181,15 @@ class CharroRoomsEditor extends HTMLElement {
         const rxv = (this._room && this._room.receiver_entity) || v.source_from || "";
         const plat = ((this._hass && this._hass.entities) || {})[rxv];
         const [dlo, dhi] = volDbEnds({}, plat && plat.platform);
-        box.appendChild(fk.text("dB at 0%", v.volume_db_min == null ? "" : String(v.volume_db_min),
+        rxb.appendChild(fk.text("dB at 0%", v.volume_db_min == null ? "" : String(v.volume_db_min),
           num("volume_db_min"), String(dlo)));
-        box.appendChild(fk.text("dB at 100%", v.volume_db_max == null ? "" : String(v.volume_db_max),
+        rxb.appendChild(fk.text("dB at 100%", v.volume_db_max == null ? "" : String(v.volume_db_max),
           num("volume_db_max"), "+" + dhi));
         const hp = document.createElement("div");
         hp.className = "vhelp";
         hp.textContent = "To check: set a volume, compare the bar with the receiver's display, "
           + "and nudge these until they agree.";
-        box.appendChild(hp);
+        rxb.appendChild(hp);
       }
     }
 
