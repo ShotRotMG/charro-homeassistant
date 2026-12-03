@@ -89,3 +89,12 @@ async function render(h, v) {
   console.log(fails ? "\n" + fails + " FAILED" : "\nall passed");
   process.exit(fails ? 1 : 0);
 })();
+
+// admins only
+{
+  const F = T.receiverRemoteFor;
+  const r1 = [F({ receiver_remote: true }, { is_admin: false }), F({ receiver_remote: "admin" }, { is_admin: true }),
+              F({ receiver_remote: "admin" }, { is_admin: false }), F({ receiver_remote: "admin" }, null), F({}, { is_admin: true })];
+  if (JSON.stringify(r1) !== JSON.stringify([true, true, false, false, false])) { console.log("  FAIL admins only " + JSON.stringify(r1)); process.exitCode = 1; }
+  else console.log("  ok   true is everyone, \"admin\" is admins only, unset is no one");
+}

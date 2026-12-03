@@ -1793,4 +1793,4 @@ Top to bottom: **Receiver** (one field - it's also where the live source is read
 
 ### TV Audio shows the TV's remote
 
-In the **Receiver** fold, **TV Audio shows the TV's remote**: when the receiver is on its TV-audio input (the TV playing its own apps through eARC), the card shows the TV's own remote. It matches the room's view-only source (the TV's apps) to that input, making one if the room has none.
+In the **Receiver** fold, **Receiver remote** can be Off, Everyone or **Admins only** (the setup menu stays away from everyone else). **TV Audio shows the TV's remote**: when the receiver is on its TV-audio input (the TV playing its own apps through eARC), the card shows the TV's own remote. It matches the room's view-only source (the TV's apps) to that input, making one if the room has none.

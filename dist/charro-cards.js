@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.182.0";
+const VERSION = "5.183.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6611,6 +6611,14 @@ function receiverChoices(hass, cur) {
  * source (the TV's own apps) matched to the receiver's TV-audio input, so
  * when the receiver reports that input the card lands on the TV's remote.
  * tvAudioInput reads it back; tvAudioSet makes or clears it. */
+/* receiver_remote: true for everyone, "admin" for admins only. */
+function receiverRemoteFor(v, user) {
+  const m = v && v.receiver_remote;
+  if (!m) return false;
+  if (m === "admin") return !!(user && user.is_admin);
+  return true;
+}
+
 function tvAudioKey(v) {
   return Object.keys((v && v.sources) || {}).find((k) => v.sources[k] && v.sources[k].view_only) || "";
 }
@@ -7384,7 +7392,7 @@ class CharroVideoCard extends HTMLElement {
    * Harmony hub, if the room names one (receiver_hub / receiver_device). */
   _receiverPanel() {
     const v = this._v, h = this._hass;
-    if (!v.receiver_remote || !h) return;
+    if (!receiverRemoteFor(v, h && h.user)) return;
     const rx = v.receiver || v.source_from || v.live_from
       || ((v.displays || []).map((d) => d.volume).find((x) => String(x || "").startsWith("media_player.")) || "");
     const st = rx && h.states[rx];
@@ -16164,21 +16172,18 @@ class CharroRoomsEditor extends HTMLElement {
     /* The receiver's own remote under the source remote: inputs, listening
      * modes and its setup menu. A Denon/Marantz does the menu over the
      * network by itself; anything else needs a Harmony hub that has it. */
-    const rr = document.createElement("label");
-    rr.className = "vfield";
+    const rr = this._fields(changed).sel("Receiver remote (inputs, modes, menu)",
+      v.receiver_remote === "admin" ? "admin" : (v.receiver_remote ? "all" : ""),
+      [["", "Off"], ["all", "Everyone"], ["admin", "Admins only"]],
+      (x) => {
+        if (x === "admin") v.receiver_remote = "admin";
+        else if (x === "all") v.receiver_remote = true;
+        else delete v.receiver_remote;
+      });
     rr.title = "A Receiver section under the remote: its inputs, its listening modes and its "
       + "setup menu (arrows, Enter, Back). A Denon or Marantz does the menu over the network; "
-      + "any other receiver needs a Harmony hub that has it.";
-    const rrTxt = document.createElement("span");
-    rrTxt.textContent = "Receiver remote (inputs, modes, menu)";
-    const rrBox = document.createElement("input");
-    rrBox.type = "checkbox";
-    rrBox.checked = !!v.receiver_remote;
-    rrBox.addEventListener("change", () => {
-      if (rrBox.checked) v.receiver_remote = true; else delete v.receiver_remote;
-      this._renderVideo(); this._renderPreview();
-    });
-    rr.append(rrTxt, rrBox);
+      + "any other receiver needs a Harmony hub that has it. Admins only keeps the setup "
+      + "menu away from everyone else.";
     rxb.appendChild(rr);
 
     if (v.receiver_remote) {
