@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.198.0";
+const VERSION = "5.199.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -7085,6 +7085,9 @@ const VIDEO_CSS = `
 /* lit means that screen is on, so the row reads as status as well as choice */
 .vchip.live{ color:var(--primary-text-color); border-color:transparent;
   background:rgba(255,152,0,.18); }
+.vchip ha-icon{ color:var(--src-c, inherit); }
+.vchip.sel[style*="--src-c"]{ background:color-mix(in srgb, var(--src-c) 24%, transparent);
+  outline-color:var(--src-c); }
 .vchip.sel{ outline:2px solid var(--primary-color); outline-offset:1px;
   color:var(--primary-text-color); }
 .vchip.off{ margin-left:auto; color:#ef5350; border-color:rgba(244,67,54,.4); }
@@ -7177,6 +7180,29 @@ const TV_RX_INPUT = /denon|marantz|onkyo|pioneer|yamaha|receiver|\bavr?\b|e?arc\
 function tvInputFor(d, list) {
   if (d && d.tv_input) return d.tv_input;
   return (list || []).find((x) => TV_RX_INPUT.test(String(x))) || "";
+}
+
+/* A source chip's icon and colour: its own, else one by what it is. TVs
+ * and their apps a deep blue; an Android box green; a dish red. */
+const SRC_COLORS = { blue: "#2b6cf6", green: "#2e9d5b", red: "#d64545", orange: "#e8833a",
+  purple: "#8e5cf0", teal: "#1fa3a3", grey: "#9aa0a6" };
+function srcLook(key, spec, hass) {
+  const s = spec || {};
+  const ents = (hass && hass.entities) || {};
+  const plat = (id) => (id && ents[id] && ents[id].platform) || "";
+  const text = `${key} ${s.title || ""} ${s.use || ""} ${s.device || ""} ${s.app || ""}`.toLowerCase();
+  let icon = "", color = "";
+  if (/youtube\s*tv/.test(text)) { icon = "mdi:youtube-tv"; color = "blue"; }
+  else if (/netflix/.test(text)) { icon = "mdi:netflix"; color = "blue"; }
+  else if (s.view_only || s.app || /lg|webos|samsung|\btv\b/.test(text)
+    || ["webostv", "samsungtv", "samsungtv_smart"].includes(plat(s.media_player))) { icon = "mdi:television"; color = "blue"; }
+  else if (/superbox|android|shield|chromecast/.test(text) || plat(s.remote) === "androidtv_remote") { icon = "mdi:android"; color = "green"; }
+  else if (/dish|joey|hopper|directv|sat\b|cable|cbl/.test(text)) { icon = "mdi:satellite-variant"; color = "red"; }
+  else if (/xbox/.test(text)) { icon = "mdi:microsoft-xbox"; color = "green"; }
+  else if (/apple\s*tv|appletv/.test(text) || plat(s.remote) === "apple_tv") { icon = "mdi:apple"; color = "grey"; }
+  else if (/playstation|ps5|ps4/.test(text)) { icon = "mdi:sony-playstation"; color = "blue"; }
+  const c = s.color || color;
+  return { icon: s.icon || icon, color: SRC_COLORS[c] || (c && c.startsWith("#") ? c : "") };
 }
 
 function tvAudioKey(v) {
@@ -8294,9 +8320,12 @@ class CharroVideoCard extends HTMLElement {
         const spec = this._v.sources[key] || {};
         const b = document.createElement("button");
         b.className = "vchip" + (key === live ? " sel live" : "");
-        if (spec.icon) {
+        const lk = srcLook(key, spec, h);
+        if (lk.color && b.style && b.style.setProperty) b.style.setProperty("--src-c", lk.color);
+        if (lk.icon) {
           const i = document.createElement("ha-icon");
-          i.icon = spec.icon;
+          i.icon = lk.icon;
+          if (i.setAttribute) i.setAttribute("icon", lk.icon);
           b.appendChild(i);
         }
         const sp = document.createElement("span");
@@ -17608,6 +17637,19 @@ class CharroRoomsEditor extends HTMLElement {
 
       row.appendChild(field("Title", spec.title, (s) => {
         if (s) spec.title = s; else delete spec.title; }, key));
+      {
+        const auto = srcLook(key, Object.assign({}, spec, { icon: "", color: "" }), this._hass);
+        row.appendChild(iconField("Icon", spec.icon, (x) => { if (x) spec.icon = x; else delete spec.icon; },
+          auto.icon ? `blank: ${auto.icon}` : "", auto.icon || undefined));
+        const autoName = Object.keys(SRC_COLORS).find((k) => SRC_COLORS[k] === auto.color) || "";
+        const cf = pickField("Colour", spec.color || "", Object.keys(SRC_COLORS), (x) => {
+          if (x) spec.color = x; else delete spec.color;
+          changed();
+        });
+        const first = cf.querySelector ? cf.querySelector("option") : null;
+        if (first && !first.value) first.textContent = autoName ? `\u2014 ${autoName} (by what it is) \u2014` : "\u2014 none \u2014";
+        row.appendChild(cf);
+      }
       /* One entity for the whole source. Writing `remote` and dropping
        * `hub` converges a room file that carried both onto the one key;
        * reading the hub first means a file that only ever had `hub` shows
