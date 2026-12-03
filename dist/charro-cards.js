@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.186.0";
+const VERSION = "5.187.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -4150,6 +4150,33 @@ function charroWaterTemp(t, hass) {
 }
 if (typeof window !== "undefined") window.charroWaterTemp = charroWaterTemp;
 
+/* Music mode. A receiver on one of these inputs is playing music - AirPlay
+ * shows as NET on a Denon - not feeding a screen. The room can name its
+ * own list (video.music_inputs; [] turns it off) and what to call it. */
+const MUSIC_INPUTS = ["NET", "AirPlay", "HEOS Music", "Online Music", "Network", "Spotify",
+  "Music Server", "Bluetooth", "Tidal", "Pandora", "iHeartRadio", "TuneIn", "Internet Radio"];
+function musicInputs(v) {
+  return Array.isArray(v && v.music_inputs) ? v.music_inputs : MUSIC_INPUTS;
+}
+/* The music label for a source, or "" when it isn't one. */
+function charroMusic(src, list, name) {
+  if (!src) return "";
+  const l = Array.isArray(list) ? list : MUSIC_INPUTS;
+  const s = String(src).toLowerCase();
+  return l.some((x) => String(x).toLowerCase() === s) ? (name || "Music") : "";
+}
+if (typeof window !== "undefined") window.charroMusic = charroMusic;
+/* What a receiver is playing, when it is on a music input; null otherwise. */
+function musicNow(v, hass, rx) {
+  const st = rx && hass && hass.states && hass.states[rx];
+  if (!st || ["off", "standby", "unavailable", "unknown"].includes(st.state)) return null;
+  const a = st.attributes || {};
+  const name = charroMusic(a.source, musicInputs(v), v && v.music_name);
+  if (!name) return null;
+  return { rx, name, source: a.source, state: st.state, title: a.media_title || "",
+    artist: a.media_artist || "", album: a.media_album_name || "", pic: a.entity_picture || "" };
+}
+
 function waterChip(r, hass, kind) {
   const pool = kind === "pool";
   const sw = pool ? r.pool_switch : r.spa_switch;
@@ -4294,8 +4321,13 @@ function roomChips(r, hass) {
                  tap: { kind: "more-info", entity: id } });
       continue;
     }
-    out.push({ key, icon, col, text: "",
-               title: `${label} — ${st.state}`,
+    const mus = key === "receiver_entity"
+      ? charroMusic((st.attributes || {}).source, musicInputs(r.video), r.video && r.video.music_name) : "";
+    const at = st.attributes || {};
+    out.push({ key, icon: mus ? "mdi:music" : icon, col, text: "",
+               title: mus ? `${mus}${at.media_title ? " \u2014 " + at.media_title : ""}`
+                          + `${at.media_artist ? " \u00b7 " + at.media_artist : ""}`
+                          : `${label} — ${st.state}`,
                /* the TV chip opens the room's screens or TV pop-up, as on
                 * the tile; a receiver keeps more-info */
                tap: key === "tv_entity" && tvHash(r)
@@ -5993,6 +6025,8 @@ class CharroRoomCard extends CharroBase {
       tv_popup: tvHash(c),
       projector_entity: c.projector_entity || "",
       receiver_entity: c.receiver_entity || "",
+      music_inputs: musicInputs(c.video),
+      music_name: (c.video && c.video.music_name) || "",
       // the icon's colour is worked out from the room's chips, by key
       room_key: (() => { const k = c.room || roomHash(c) || c.room_name || "";
                          if (k) _iconRooms[k] = c; return k; })(),
@@ -6534,6 +6568,21 @@ const VIDEO_CSS = `
   margin:8px 2px 4px; }
 .vrxrow{ flex-wrap:wrap; }
 .vrxdrop{ margin-top:8px; }
+.vmusic{ display:flex; flex-direction:column; gap:10px; padding:10px 12px; margin:6px 0;
+  border-radius:16px; border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.06); }
+.vmh{ display:flex; align-items:center; gap:8px; }
+.vmh ha-icon{ --mdc-icon-size:20px; color:var(--primary-color); }
+.vmh .n{ font-weight:700; font-size:15px; }
+.vmh .s{ margin-left:auto; font-size:12px; color:var(--secondary-text-color); }
+.vmnp{ display:flex; align-items:center; gap:12px; min-width:0; }
+.vmnp .art{ width:56px; height:56px; border-radius:10px; object-fit:cover; flex:none; }
+.vmt{ min-width:0; }
+.vmt .t{ font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.vmt .a{ font-size:13px; color:var(--secondary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.vmc{ display:flex; justify-content:center; gap:14px; }
+.vmk{ width:48px; height:40px; border-radius:12px; border:1px solid var(--divider-color, rgba(255,255,255,.12));
+  background:rgba(127,127,127,.08); color:inherit; cursor:pointer; display:grid; place-items:center; }
+.vmk ha-icon{ --mdc-icon-size:24px; }
 .vrxdd{ width:100%; display:flex; align-items:center; gap:10px; cursor:pointer; font:inherit;
   color:inherit; text-align:left; padding:9px 12px; border-radius:14px;
   border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.08); }
@@ -6787,7 +6836,8 @@ class CharroVideoCard extends HTMLElement {
     return ids.map((e) => {
       const st = h.states[e];
       return `${e}=${st ? st.state : "_"}/${(st && st.attributes && st.attributes.source) || ""}`
-        + `/${(st && st.attributes && st.attributes.sound_mode) || ""}`;
+        + `/${(st && st.attributes && st.attributes.sound_mode) || ""}`
+        + `/${(st && st.attributes && st.attributes.media_title) || ""}`;
     }).join(";");
   }
 
@@ -7645,6 +7695,8 @@ class CharroVideoCard extends HTMLElement {
      * screen with no way on at all. Those keep their sources and lose only
      * the remote, below. */
     const dark = !this._isLive(d);
+    const music = musicNow(this._v, h, this._rxId());
+    if (music) this._musicPanel(d, music);
     if (dark && (sepPower || screenPower(d))) {
       /* An Off button on a screen that is already off is a button for the
        * one thing you cannot want - it was red, it said Off, and the
@@ -7710,7 +7762,8 @@ class CharroVideoCard extends HTMLElement {
 
     // The no-power-entity case from above: it kept its sources, because they
     // are its on switch. The remote is still pointed at a dark screen.
-    if (dark) return;
+    // Music has its own panel above, so there is no source remote to add.
+    if (dark || music) return;
 
     pane("remote");
     // ---- and the buttons for it
@@ -7817,10 +7870,54 @@ class CharroVideoCard extends HTMLElement {
    * step and limits hold. It follows the volume live without redrawing the
    * card, and leaves the slider alone while a finger is on it. Only with
    * video.volume_bar: true; without it the remote keeps its own buttons. */
-  _volumeBar(d, spec) {
+  _rxId() {
+    const v = this._v;
+    return v.receiver || v.source_from || v.live_from
+      || ((v.displays || []).map((x) => x.volume).find((x) => String(x || "").startsWith("media_player.")) || "");
+  }
+
+  /* Music mode: what is playing, play/pause/skip, and the receiver's
+   * volume - with the screen left as it is. */
+  _musicPanel(d, m) {
+    const h = this._hass;
+    const el = (tag, cls, txt) => {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (txt != null) n.textContent = txt;
+      return n;
+    };
+    const icon = (x) => { const i = document.createElement("ha-icon"); i.setAttribute("icon", x); return i; };
+    const call = (svc) => Promise.resolve(h.callService("media_player", svc, {}, { entity_id: m.rx }))
+      .catch((err) => console.error("charro-video-card: music", svc, err));
+    const box = el("div", "vmusic");
+    const head = el("div", "vmh");
+    head.append(icon("mdi:music"), el("span", "n", m.name), el("span", "s", m.source));
+    box.appendChild(head);
+    const np = el("div", "vmnp");
+    if (m.pic) { const img = el("img", "art"); img.src = m.pic; img.alt = ""; np.appendChild(img); }
+    const t = el("div", "vmt");
+    t.append(el("div", "t", m.title || "Playing"), el("div", "a", [m.artist, m.album].filter(Boolean).join(" \u00b7 ")));
+    np.appendChild(t);
+    box.appendChild(np);
+    const ctl = el("div", "vmc");
+    for (const [ic, svc, tip] of [["mdi:skip-previous", "media_previous_track", "Previous"],
+      [m.state === "playing" ? "mdi:pause" : "mdi:play", "media_play_pause", m.state === "playing" ? "Pause" : "Play"],
+      ["mdi:skip-next", "media_next_track", "Next"]]) {
+      const b = el("button", "vmk");
+      b.appendChild(icon(ic)); b.title = tip; b.dataset.tip = tip;
+      b.addEventListener("click", () => call(svc));
+      ctl.appendChild(b);
+    }
+    box.appendChild(ctl);
+    const bar = this._volumeBar(d, { volume: m.rx }, true);
+    if (bar) box.appendChild(bar);
+    this._out.appendChild(box);
+  }
+
+  _volumeBar(d, spec, force) {
     this._vbar = null;
     // opt-in: a room asks for it, every other remote keeps its own buttons
-    if (this._v.volume_bar !== true) return null;
+    if (this._v.volume_bar !== true && !force) return null;
     const vol = volumeFor(d, spec);
     const mp = vol.startsWith("media_player.");
     const num = vol.startsWith("number.") || vol.startsWith("input_number.");
@@ -16215,6 +16312,44 @@ class CharroRoomsEditor extends HTMLElement {
         rxb.appendChild(pickField("\u2026 the receiver's TV input", cur, rlist,
           (x) => { tvAudioSet(v, scr, x || "TV Audio"); changed(); }, true));
       }
+    }
+
+    /* Music mode: which of the receiver's inputs mean music (AirPlay shows
+     * as NET), and what to call it. Starts from a guess; ticking any box
+     * writes the room's own list. */
+    {
+      const rxId = this._room.receiver_entity || v.source_from || "";
+      const rst = rxId && this._hass && this._hass.states[rxId];
+      const rlist = (rst && rst.attributes && rst.attributes.source_list) || [];
+      const used = new Set();
+      for (const sp of Object.values(v.sources || {}))
+        for (const k of ["input", "live_input"]) if (sp && sp[k]) used.add(sp[k]);
+      const cur = musicInputs(v);
+      const isOn = (x) => cur.some((y) => String(y).toLowerCase() === String(x).toLowerCase());
+      const shown = rlist.filter((x) => !used.has(x)).concat(["NET"].filter((x) => !rlist.includes(x)));
+      const mF = this._vFold("video:rx:music", "Music", false,
+        shown.some(isOn) ? "set" : "");
+      const note = document.createElement("div");
+      note.className = "vhelp";
+      note.textContent = "When the receiver is on one of these, the room shows Music with what's playing "
+        + "and the volume, and leaves the TV off. AirPlay shows as NET.";
+      mF.body.appendChild(note);
+      for (const x of shown) {
+        const lab = document.createElement("label");
+        lab.className = "vfield";
+        const t = document.createElement("span"); t.textContent = x;
+        const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = isOn(x);
+        cb.addEventListener("change", () => {
+          const base = musicInputs(v).filter((y) => String(y).toLowerCase() !== String(x).toLowerCase());
+          v.music_inputs = cb.checked ? base.concat([x]) : base;
+          changed();
+        });
+        lab.append(t, cb);
+        mF.body.appendChild(lab);
+      }
+      mF.body.appendChild(this._fields(changed).text("Call it", v.music_name || "",
+        (x) => { if (x) v.music_name = x; else delete v.music_name; }, "Music"));
+      rxb.appendChild(mF.wrap);
     }
 
     /* The receiver's own remote under the source remote: inputs, listening

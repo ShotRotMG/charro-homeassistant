@@ -1189,8 +1189,8 @@
               "entity": "[[[ return variables.receiver_entity ]]]",
               "show_icon": true,
               "show_name": true,
-              "icon": "[[[ return variables.chips.receiver.icon ]]]",
-              "name": "[[[\n  const s = states[variables.receiver_entity];\n  const src = s?.attributes?.source;\n  if (!src) return '';\n  return src.length > 12 ? src.slice(0, 12) + '\\u2026' : src;\n]]]",
+              "icon": "[[[\n  const s = states[variables.receiver_entity];\n  const mus = window.charroMusic && window.charroMusic(s?.attributes?.source, variables.music_inputs);\n  return mus ? 'mdi:music' : variables.chips.receiver.icon;\n]]]",
+              "name": "[[[\n  const s = states[variables.receiver_entity];\n  const src = s?.attributes?.source;\n  if (!src) return '';\n  /* AirPlay and the like play as NET: call it Music */\n  const mus = window.charroMusic && window.charroMusic(src, variables.music_inputs, variables.music_name);\n  if (mus) return mus;\n  return src.length > 12 ? src.slice(0, 12) + '\\u2026' : src;\n]]]",
               "tap_action": {
                 "action": "more-info",
                 "entity": "[[[ return variables.receiver_entity ]]]"
