@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.172.0";
+const VERSION = "5.173.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -265,6 +265,7 @@ const INTERNAL_TAGS = {
   "charro-irrigation-panel": "the body of the irrigation pop-up",
   "charro-chips-editor": "the Chips tab of Charro Config",
   "charro-house-editor": "the Settings tab of Charro Config",
+  "charro-paste-editor": "the Paste tab of Charro Config",
   "charro-people-editor": "the People tab of Charro Config",
   "charro-notify-editor": "the Notifications tab of Charro Config",
   "charro-config-panel": "the Charro Config sidebar panel itself",
@@ -18651,6 +18652,7 @@ const CONFIG_TABS = [
   ["chips", "Chips"],
   ["people", "People"],
   ["settings", "Settings"],
+  ["paste", "Paste"],
   ["unifi", "UniFi"],
 ];
 
@@ -18743,7 +18745,7 @@ class CharroConfigPanel extends HTMLElement {
 
   /* Rooms and Remotes are the same element, so they are the same pane. */
   _paneKey(tab) {
-    return ["unifi", "chips", "settings", "people"].includes(tab)
+    return ["unifi", "chips", "settings", "people", "paste"].includes(tab)
       ? tab : "editor";
   }
 
@@ -18772,6 +18774,13 @@ class CharroConfigPanel extends HTMLElement {
     } else if (key === "settings") {
       el = document.createElement("charro-house-editor");
       el.setConfig({ type: "custom:charro-house-editor" });
+    } else if (key === "paste") {
+      el = document.createElement("charro-paste-editor");
+      el.setConfig({ type: "custom:charro-paste-editor" });
+      /* The other tabs hold their own copy of what they loaded. After a
+       * paste that copy is old, and saving it would undo the paste, so
+       * they are dropped and rebuilt from disk the next time they open. */
+      box.addEventListener("charro-pasted", () => this._dropOthers("paste"));
     } else {
       el = document.createElement("charro-rooms-editor");
       el.setConfig({ type: "custom:charro-rooms-editor", panel: true });
@@ -18782,6 +18791,17 @@ class CharroConfigPanel extends HTMLElement {
     this._panes[key] = box;
     this._els[key] = el;
     return box;
+  }
+
+  _dropOthers(keep) {
+    for (const k of Object.keys(this._panes)) {
+      if (k === keep) continue;
+      const box = this._panes[k];
+      if (box.parentNode) box.parentNode.removeChild(box);
+      delete this._panes[k];
+      delete this._els[k];
+      if (k === "people") delete this._els.notify;
+    }
   }
 
   _show(tab, push) {
@@ -18815,6 +18835,321 @@ class CharroConfigPanel extends HTMLElement {
   }
 }
 def("charro-config-panel", CharroConfigPanel);
+
+/* ============================================================= PASTE == */
+/*
+ * The Paste tab. Claude hands over a block like
+ *
+ *   { "charro": "paste", "room": "master",
+ *     "set": { "video": { ... }, "video/displays/0/wake_hub": null },
+ *     "remove": ["tv_entity"] }
+ *
+ * and this puts each piece where it belongs: a key in "set" replaces that
+ * whole block, a path with slashes reaches inside one (numbers are list
+ * positions), null or "remove" takes it out. Slashes, not dots, because an
+ * entity id has a dot in it and never a slash. "room" names a room; "to"
+ * can instead say house, chips, remotes or notify. A list of these does
+ * several at once. Nothing is written until you have seen the changes and
+ * pressed Apply, and every save is snapshotted like any other, so the
+ * room's history can put it back.
+ */
+const PASTE_FILES = {
+  house: "Settings", chips: "Chips", remotes: "Remotes", notify: "Notifications",
+};
+
+function pasteSegs(path) {
+  return String(path).split("/").filter((s) => s !== "")
+    .map((s) => (/^\d+$/.test(s) ? Number(s) : s));
+}
+
+/* Text in, a list of { kind, key, sets: [[segs, value]], removes: [segs] }
+ * out. Throws a sentence a person can act on. */
+function pasteParse(text) {
+  let t = String(text || "").trim();
+  if (!t) throw new Error("Paste a config block first.");
+  t = t.replace(/^```[a-z]*\s*/i, "").replace(/```\s*$/, "").trim();
+  const a = t.search(/[[{]/);
+  const b = Math.max(t.lastIndexOf("}"), t.lastIndexOf("]"));
+  if (a < 0 || b < a) throw new Error("That doesn't look like a config block - it has no { }.");
+  t = t.slice(a, b + 1);
+  let data;
+  try { data = JSON.parse(t); } catch (e) {
+    try { data = JSON.parse(t.replace(/,\s*([}\]])/g, "$1")); } catch (e2) {
+      throw new Error("Couldn't read it: " + e.message + ". Copy the whole block again.");
+    }
+  }
+  const list = Array.isArray(data) ? data : [data];
+  if (!list.length) throw new Error("The block is empty.");
+  return list.map((op, i) => {
+    const n = list.length > 1 ? ` (part ${i + 1})` : "";
+    if (!op || typeof op !== "object" || Array.isArray(op)) throw new Error("Each part must be a { } block" + n + ".");
+    let kind, key;
+    const to = op.to != null ? String(op.to).trim().toLowerCase() : "";
+    if (op.room != null && String(op.room).trim()) {
+      kind = "room"; key = String(op.room).trim();
+      if (!/^[a-z0-9_-]+$/.test(key)) throw new Error(`"${key}" isn't a room key${n}.`);
+    } else if (PASTE_FILES[to]) {
+      kind = to; key = to;
+    } else {
+      throw new Error(`Say which room ("room": "master") or "to": house, chips, remotes or notify${n}.`);
+    }
+    const sets = [];
+    const removes = [];
+    const set = op.set;
+    if (set != null) {
+      if (typeof set !== "object" || Array.isArray(set)) throw new Error(`"set" must be a { } block${n}.`);
+      for (const [p, v] of Object.entries(set)) {
+        const segs = pasteSegs(p);
+        if (!segs.length) throw new Error(`An empty path in "set"${n}.`);
+        if (v === null) removes.push(segs); else sets.push([segs, v]);
+      }
+    }
+    for (const p of [].concat(op.remove || [])) {
+      const segs = pasteSegs(p);
+      if (segs.length) removes.push(segs);
+    }
+    if (!sets.length && !removes.length) throw new Error(`Nothing to change${n} - it needs "set" or "remove".`);
+    return { kind, key, sets, removes };
+  });
+}
+
+function pasteGet(obj, segs) {
+  let o = obj;
+  for (const s of segs) {
+    if (o == null || typeof o !== "object" || !(s in o)) return undefined;
+    o = o[s];
+  }
+  return o;
+}
+
+/* cfg is not touched: a copy comes back with the changes, and the list of
+ * what changed, each { path, kind: add|replace|remove|same, before, after } */
+function pasteApply(cfg, op) {
+  const out = JSON.parse(JSON.stringify(cfg || {}));
+  const changes = [];
+  for (const [segs, val] of op.sets) {
+    const before = pasteGet(out, segs);
+    let o = out;
+    for (let i = 0; i < segs.length - 1; i++) {
+      const s = segs[i];
+      if (o[s] == null || typeof o[s] !== "object") o[s] = typeof segs[i + 1] === "number" ? [] : {};
+      o = o[s];
+    }
+    o[segs[segs.length - 1]] = JSON.parse(JSON.stringify(val));
+    const kind = before === undefined ? "add"
+      : JSON.stringify(before) === JSON.stringify(val) ? "same" : "replace";
+    changes.push({ path: segs.join("/"), kind, before, after: val });
+  }
+  for (const segs of op.removes) {
+    const parent = segs.length > 1 ? pasteGet(out, segs.slice(0, -1)) : out;
+    const last = segs[segs.length - 1];
+    if (parent == null || typeof parent !== "object" || !(last in parent)) {
+      changes.push({ path: segs.join("/"), kind: "same", before: undefined, after: undefined });
+      continue;
+    }
+    const before = parent[last];
+    if (Array.isArray(parent) && typeof last === "number") parent.splice(last, 1);
+    else delete parent[last];
+    changes.push({ path: segs.join("/"), kind: "remove", before, after: undefined });
+  }
+  return { cfg: out, changes };
+}
+
+/* the config a part applies to, out of one get_rooms answer */
+function pasteCurrent(all, op) {
+  if (op.kind === "room") return (all.rooms || {})[op.key];
+  return all[op.kind] || {};
+}
+
+function pasteShort(v) {
+  if (v === undefined) return "(nothing)";
+  const s = JSON.stringify(v);
+  return s.length > 140 ? s.slice(0, 137) + "..." : s;
+}
+
+const PASTE_CSS = `
+.pz{ padding:12px 16px; display:flex; flex-direction:column; gap:10px; }
+.pz textarea{
+  width:100%; min-height:180px; box-sizing:border-box; resize:vertical;
+  font:12px/1.45 ui-monospace, Menlo, Consolas, monospace;
+  background:var(--code-editor-background-color, rgba(0,0,0,.25));
+  color:var(--primary-text-color); border:1px solid var(--divider-color);
+  border-radius:8px; padding:10px;
+}
+.pz .hint{ font-size:12px; color:var(--secondary-text-color); }
+.pz .part{ border:1px solid var(--divider-color); border-radius:8px; padding:8px 10px; }
+.pz .part h4{ margin:0 0 6px; font-size:13px; }
+.pz .ch{ display:grid; grid-template-columns:70px 1fr; gap:2px 8px; font-size:12px; padding:4px 0;
+  border-top:1px solid var(--divider-color); }
+.pz .ch:first-of-type{ border-top:none; }
+.pz .k{ font-weight:700; text-transform:uppercase; font-size:10px; letter-spacing:.4px; padding-top:2px; }
+.pz .k.add{ color:var(--success-color, #43a047); }
+.pz .k.replace{ color:var(--warning-color, #ffa000); }
+.pz .k.remove{ color:var(--error-color, #e53935); }
+.pz .k.same{ color:var(--secondary-text-color); }
+.pz .p{ font-family:ui-monospace, Menlo, Consolas, monospace; word-break:break-all; }
+.pz .v{ grid-column:2; font-family:ui-monospace, Menlo, Consolas, monospace; word-break:break-all;
+  color:var(--secondary-text-color); }
+.pz .err{ color:var(--error-color, #e53935); font-size:13px; }
+`;
+
+class CharroPasteEditor extends HTMLElement {
+  static getStubConfig() { return { type: "custom:charro-paste-editor" }; }
+  setConfig(config) { this._config = config || {}; }
+  set hass(h) { this._hass = h; if (!this._built) this._build(); }
+  getCardSize() { return 6; }
+
+  _say(msg, cls) {
+    if (this._status) {
+      this._status.textContent = msg;
+      this._status.className = "status " + (cls || "");
+    }
+  }
+
+  _build() {
+    this._built = true;
+    const root = this.shadowRoot || this.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = RE_CSS + NT_CSS + PASTE_CSS;
+    const card = document.createElement("ha-card");
+
+    const bar = document.createElement("div"); bar.className = "bar";
+    const t = document.createElement("div");
+    t.className = "ttl"; t.textContent = "Paste a config";
+    const sp = document.createElement("div"); sp.className = "sp";
+    this._clear = document.createElement("button");
+    this._clear.textContent = "Clear";
+    this._clear.addEventListener("click", () => { this._ta.value = ""; this._check(); });
+    this._apply = document.createElement("button");
+    this._apply.className = "primary";
+    this._apply.textContent = "Apply";
+    this._apply.disabled = true;
+    this._apply.addEventListener("click", () => this._doApply());
+    bar.append(t, sp, this._clear, this._apply);
+
+    const box = document.createElement("div"); box.className = "pz";
+    const hint = document.createElement("div"); hint.className = "hint";
+    hint.textContent = "Paste a block Claude gave you. You'll see exactly what it changes before anything is saved; each block it names is replaced whole.";
+    this._ta = document.createElement("textarea");
+    this._ta.setAttribute("spellcheck", "false");
+    this._ta.setAttribute("placeholder", "{ \"charro\": \"paste\", \"room\": \"master\", \"set\": { ... } }");
+    this._ta.addEventListener("input", () => this._check());
+    this._preview = document.createElement("div");
+    box.append(hint, this._ta, this._preview);
+
+    this._status = document.createElement("div");
+    this._status.className = "status";
+    card.append(bar, box, this._status);
+    root.innerHTML = ""; root.append(style, card);
+  }
+
+  async _fetch() {
+    return this._hass.callWS({ type: "charro/get_rooms" });
+  }
+
+  /* Parse and show what would change. The current config is read fresh
+   * each time, so the preview is against what is on disk now. */
+  async _check() {
+    const text = this._ta.value;
+    const seq = (this._seq = (this._seq || 0) + 1);
+    this._plan = null;
+    this._apply.disabled = true;
+    this._preview.innerHTML = "";
+    this._say("");
+    if (!text.trim()) return;
+    let ops;
+    try { ops = pasteParse(text); } catch (e) {
+      const d = document.createElement("div"); d.className = "err"; d.textContent = e.message;
+      this._preview.appendChild(d);
+      return;
+    }
+    let all;
+    try { all = await this._fetch(); } catch (e) {
+      this._say("Couldn't read the current config: " + (e.message || e), "err");
+      return;
+    }
+    if (seq !== this._seq) return;                  // typed again meanwhile
+    this._preview.appendChild(this._paint(ops, all));
+    this._plan = { ops, all };
+    this._apply.disabled = !this._real;
+  }
+
+  _paint(ops, all) {
+    const frag = document.createElement("div");
+    frag.style.display = "flex"; frag.style.flexDirection = "column"; frag.style.gap = "8px";
+    this._real = false;
+    for (const op of ops) {
+      const cur = pasteCurrent(all, op);
+      const { changes } = pasteApply(cur, op);
+      const part = document.createElement("div"); part.className = "part";
+      const h = document.createElement("h4");
+      h.textContent = op.kind === "room"
+        ? (cur ? `Room: ${cur.room_name || op.key}` : `New room: ${op.key}`)
+        : PASTE_FILES[op.kind];
+      part.appendChild(h);
+      for (const c of changes) {
+        if (c.kind !== "same") this._real = true;
+        const row = document.createElement("div"); row.className = "ch";
+        const k = document.createElement("div"); k.className = "k " + c.kind;
+        k.textContent = c.kind === "same" ? "no change" : c.kind;
+        const p = document.createElement("div"); p.className = "p"; p.textContent = c.path;
+        row.append(k, p);
+        if (c.kind === "replace" || c.kind === "remove") {
+          const v = document.createElement("div"); v.className = "v";
+          v.textContent = "was " + pasteShort(c.before);
+          row.appendChild(v);
+        }
+        if (c.kind === "add" || c.kind === "replace") {
+          const v = document.createElement("div"); v.className = "v";
+          v.textContent = "now " + pasteShort(c.after);
+          row.appendChild(v);
+        }
+        part.appendChild(row);
+      }
+      frag.appendChild(part);
+    }
+    return frag;
+  }
+
+  _saveMsg(op, cfg) {
+    if (op.kind === "room") return { type: WS_SAVE, key: op.key, config: cfg };
+    const type = { house: WS_SAVE_HOUSE, chips: WS_SAVE_CHIPS,
+      remotes: WS_SAVE_REMOTES, notify: WS_SAVE_NOTIFY }[op.kind];
+    return { type, config: cfg };
+  }
+
+  async _doApply() {
+    if (!this._plan) return;
+    this._apply.disabled = true;
+    this._say("Saving...");
+    try {
+      // re-read so a save made since the preview is built on, not lost
+      const all = await this._fetch();
+      const work = {};                     // several parts can hit one file
+      for (const op of this._plan.ops) {
+        const id = op.kind + ":" + op.key;
+        const base = id in work ? work[id].cfg : pasteCurrent(all, op);
+        work[id] = { op, cfg: pasteApply(base, op).cfg };
+      }
+      const names = [];
+      for (const id in work) {
+        const { op, cfg } = work[id];
+        await this._hass.callWS(this._saveMsg(op, cfg));
+        names.push(op.kind === "room" ? (cfg.room_name || op.key) : PASTE_FILES[op.kind]);
+      }
+      invalidateRooms();
+      this.dispatchEvent(new CustomEvent("charro-pasted", { bubbles: true, composed: true }));
+      this._ta.value = "";
+      this._preview.innerHTML = "";
+      this._plan = null;
+      this._say("Saved " + names.join(", ") + ". The room's history has the version before this.", "ok");
+    } catch (e) {
+      this._say("Didn't save: " + (e.message || e), "err");
+      this._apply.disabled = false;
+    }
+  }
+}
+def("charro-paste-editor", CharroPasteEditor);
 
 /* ========================================================= UNIFI PANEL == */
 /*

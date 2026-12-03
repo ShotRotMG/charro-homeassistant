@@ -1762,3 +1762,18 @@ Assistant.
   redraws for its own state changes.
 - `security-card.json` and `garage-card.json` are the same tile; the garage one
   swaps the icon's tap action for `button.press`.
+
+### Pasting a config from Claude
+
+**Charro Config → Paste** takes a block like this and puts each piece where it belongs:
+
+```json
+{ "charro": "paste", "room": "master",
+  "set": { "receiver_entity": "media_player.denon", "video/displays/0/wake_hub": null },
+  "remove": ["tv_entity"] }
+```
+
+- `room` names the room; `"to": "house"` (or `chips`, `remotes`, `notify`) targets a house-wide file instead.
+- Each key in `set` replaces that whole block. A path with slashes reaches inside one (`video/sources/Dish/input`); numbers are list positions.
+- `null` in `set`, or a path in `remove`, takes it out. A list of blocks does several at once.
+- You see every add, replace and remove (with the old value) before **Apply** saves anything, and the room's history keeps the version before.
