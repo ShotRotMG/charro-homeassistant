@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.175.0";
+const VERSION = "5.176.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -890,6 +890,27 @@ const isOff = (e) => [{ condition: "or",
  * makes the kernel pick the interface that can actually deliver it. No
  * script and nothing in configuration.yaml — the room file carries it. */
 const WAKE_FALLBACK_MS = 8000;
+// what Harmony calls a power button, most likely first
+const WAKE_COMMANDS = ["PowerOn", "PowerToggle", "Power", "On"];
+
+/* A labelled dropdown. `noBlank` for a field that always has a value. */
+function pickField(label, value, options, onChange, noBlank) {
+  const w = document.createElement("label");
+  w.className = "vfield";
+  const t = document.createElement("span"); t.textContent = label;
+  const dd = document.createElement("select");
+  const opts = (noBlank ? [] : [""]).concat(options);
+  if (value && !opts.includes(value)) opts.push(value);
+  for (const o of opts) {
+    const op = document.createElement("option");
+    op.value = o; op.textContent = o || "\u2014 none \u2014";
+    if ((value || "") === o) op.selected = true;
+    dd.appendChild(op);
+  }
+  dd.addEventListener("change", () => onChange(dd.value));
+  w.append(t, dd);
+  return w;
+}
 
 function wakeAction(spec) {
   if (spec.wake) {
@@ -15903,8 +15924,13 @@ class CharroRoomsEditor extends HTMLElement {
       box.appendChild(ent("Screen picker", v.focus, ["input_select", "select"],
         (s) => { if (s) v.focus = s; else delete v.focus; },
         "input_select.saloon_device_select"));
-      box.appendChild(field("Its “all off” option", v.off_option,
-        (s) => { if (s) v.off_option = s; else delete v.off_option; }, "Off"));
+      const fo = v.focus && this._hass.states[v.focus];
+      const fopts = (fo && fo.attributes && fo.attributes.options) || [];
+      box.appendChild(fopts.length
+        ? pickField("Its \u201call off\u201d option", v.off_option, fopts,
+            (s) => { if (s) v.off_option = s; else delete v.off_option; changed(); })
+        : field("Its \u201call off\u201d option", v.off_option,
+            (s) => { if (s) v.off_option = s; else delete v.off_option; }, "Off"));
     }
 
     const dh = document.createElement("div");
@@ -16152,27 +16178,16 @@ class CharroRoomsEditor extends HTMLElement {
             (t2) => { if (t2) d.wake_device = t2.trim(); else delete d.wake_device; },
             "that remote lists no devices"));
         }
-        const wcmd = field("\u2026 and the command", d.wake_command,
-          (t2) => { if (t2) d.wake_command = t2.trim(); else delete d.wake_command; },
-          "PowerOn");
+        const wcmd = pickField("\u2026 and the command", d.wake_command || "PowerOn",
+          WAKE_COMMANDS.concat(d.wake_command && !WAKE_COMMANDS.includes(d.wake_command)
+            ? [d.wake_command] : []),
+          (t2) => { if (t2 && t2 !== "PowerOn") d.wake_command = t2; else delete d.wake_command; changed(); },
+          true);
         wcmd.title = "Whatever the hub calls it for that device \u2014 PowerOn " +
           "on most, PowerToggle on some. A toggle is safe here: the wake only " +
           "fires when the screen is not already on.";
         row.appendChild(wcmd);
       }
-      const mac = field("Wake-on-LAN MAC", d.wake_mac,
-        (t) => { if (t) d.wake_mac = t.trim().toLowerCase(); else delete d.wake_mac; },
-        "20:15:de:26:33:fa");
-      mac.title = "Fill this in when the screen's own turn-on does nothing. " +
-        "The off button sends a magic packet instead.";
-      row.appendChild(mac);
-      const bc = field("… broadcast to", d.wake_broadcast,
-        (t) => { if (t) d.wake_broadcast = t.trim(); else delete d.wake_broadcast; },
-        "192.168.1.255");
-      bc.title = "The TV subnet's broadcast address. Needed when Home Assistant " +
-        "has more than one network interface, because the default 255.255.255.255 " +
-        "leaves by the default route, which may not be the one that reaches the TV.";
-      row.appendChild(bc);
       const x = document.createElement("button");
       x.className = "vdel"; x.textContent = "Remove screen";
       x.addEventListener("click", () => { v.displays.splice(i, 1); changed(); });
