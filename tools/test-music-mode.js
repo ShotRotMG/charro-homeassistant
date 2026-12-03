@@ -24,6 +24,19 @@ const hs = { states: { "media_player.lg": { state: "playing", attributes: {} }, 
 eq(T.roomChips(room, hs).some((c) => c.key === "receiver_entity" && c.icon === "mdi:music"), true, "the Music chip shows even with the TV on");
 eq(T.musicNow({}, h("on", "TV Audio"), RX), null, "TV Audio isn't music");
 
+
+// volume: with a receiver in the middle, the bar is the receiver's, not the TV's
+{
+  const room = { receiver_entity: "media_player.denon", video: { source_from: "media_player.denon", keep_together: true,
+    displays: [{ name: "TV", screen: "media_player.lg" }], sources: { Dish: { input: "DISH Joey" }, SB: { media_player: "media_player.sb" } } } };
+  const d = T.avFill(room).video.displays[0];
+  eq(T.volumeFor(d, room.video.sources.Dish), "media_player.denon", "Dish: the Denon, not the LG");
+  eq(T.volumeFor(d, room.video.sources.SB), "media_player.denon", "SuperBox: the Denon, not the box");
+  eq(T.volumeFor(d, { volume: "media_player.x" }), "media_player.x", "a source's own volume still wins");
+  const plain = { receiver_entity: "media_player.denon", video: { displays: [{ name: "TV", screen: "media_player.lg" }], sources: {} } };
+  eq(T.volumeFor(T.avFill(plain).video.displays[0], {}), "media_player.lg", "a TV that plays through its own speakers keeps its volume");
+}
+
 /* the card: TV off, receiver on NET -> the music panel, no "no remote" note */
 (async () => {
   window.loadCardHelpers = async () => ({ createCardElement: () => T.el("div") });

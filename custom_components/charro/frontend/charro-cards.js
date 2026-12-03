@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.189.0";
+const VERSION = "5.190.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -1240,6 +1240,12 @@ function avFill(r) {
      * a room whose TV plays through its own speakers is left alone. Read
      * by volumeFor at the very end of its list. */
     if (!n.volume && rx) n._volume_room = rx;
+    /* ...unless the sound plainly goes through the receiver: it is where
+     * the sources are read from, or it turns on and off with the screen.
+     * Then the TV's own volume is the wrong knob - on the Master the bar
+     * was turning the LG's speakers while the Denon played. */
+    if (n._volume_room && (v.source_from === rx || v.live_from === rx || v.keep_together))
+      n._volume_first = true;
     return n;
   });
   /* Where "what's on" is read from, for a room that picks through a helper.
@@ -1932,6 +1938,8 @@ function displayMedia(d, spec) {
  * and failing both the screen itself, which is what a one-television room
  * has always meant by volume. */
 function volumeFor(d, spec) {
+  if (d && d._volume_first && d._volume_room)
+    return d.volume || (spec && spec.volume) || d._volume_room;
   return (d && d.volume) || (spec && spec.volume) || displayMedia(d, spec)
       || (d && d._volume_room) || "";
 }
