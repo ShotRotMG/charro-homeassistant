@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.176.0";
+const VERSION = "5.177.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -497,6 +497,50 @@ if (typeof window !== "undefined") window.charroScreenChip = charroScreenChip;
 /* A light may be a plain id or {entity, name, icon, dim}. */
 const lightId = (l) => (typeof l === "string" ? l : l && l.entity);
 const lightIds = (list) => (list || []).map(lightId).filter(Boolean);
+
+/* Which list a newly added entity most likely belongs in. */
+function guessLightKey(id, name) {
+  const dom = String(id || "").split(".")[0];
+  if (dom === "cover") return "shade_entities";
+  if (dom === "fan") return "fan_entities";
+  const words = [["shade_entities", /shade|blind|drape|curtain|awning/i],
+    ["fountain_entities", /fountain|waterfall|bubbler|pond|spout/i],
+    ["landscape_entities", /landscape|path ?light|up ?light|garden|tree ?light/i],
+    ["fan_entities", /\bfans?\b/i]];
+  const text = `${id} ${name || ""}`;
+  for (const [k, re] of words) if (re.test(text)) return k;
+  return "light_entities";
+}
+
+/* Add an entity to a room: into its list, and onto the end of the layout
+ * (into the last column when the layout ends in one). False when the room
+ * already has it. */
+function roomAddEntity(r, id, key) {
+  if (!id) return false;
+  for (const [, k] of LIGHT_GROUPS) if (lightIds(r[k]).includes(id)) return false;
+  (r[key] = r[key] || []).push({ entity: id });
+  if (Array.isArray(r.layout) && r.layout.length) {
+    const last = r.layout[r.layout.length - 1];
+    if (last && last.group !== undefined) (last.items = last.items || []).push({ entity: id });
+    else r.layout.push({ entity: id });
+  }
+  return true;
+}
+
+/* Take an entity out of a room altogether: its list, the layout, hidden. */
+function roomDropEntity(r, id) {
+  for (const [, k] of LIGHT_GROUPS) {
+    if (!Array.isArray(r[k])) continue;
+    r[k] = r[k].filter((l) => lightId(l) !== id);
+    if (!r[k].length) delete r[k];
+  }
+  const keep = (arr) => (arr || []).filter((x) => !(x && x.entity === id));
+  if (Array.isArray(r.layout)) {
+    r.layout = keep(r.layout);
+    for (const g of r.layout) if (g && g.group !== undefined) g.items = keep(g.items);
+  }
+  if (Array.isArray(r.hidden)) r.hidden = keep(r.hidden);
+}
 
 /* A Lutron group and its members are the same bulbs twice, so counting both
  * makes the chip read high and "turn them all off" do the same work twice.
@@ -11384,6 +11428,9 @@ const LB_CSS = `
 }
 .it .btn:hover{ background:rgba(127,127,127,.18); color:var(--primary-text-color); }
 .lbbar{ display:flex; gap:6px; flex-wrap:wrap; margin:10px 0 2px; }
+.lbadd{ flex-basis:100%; display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end;
+  padding:8px; border:1px solid var(--divider-color); border-radius:8px; }
+.lbadd .vfield{ flex:1 1 200px; }
 .lbbar button{ padding:6px 11px; font-size:12.5px; font-weight:500; }
 .cardpanel{
   border:1px solid var(--primary-color); border-radius:10px; padding:10px;
@@ -11931,6 +11978,40 @@ const LayoutUI = {
     return inp;
   },
 
+  /* The one way to add a light or fan to a laid-out room: pick it, check
+   * the guess at what kind it is, Add. */
+  _lbAddRow() {
+    const n = this._lbNew;
+    const box = document.createElement("div");
+    box.className = "lbadd";
+    const kit = this._fields(() => this._lbRender());
+    box.appendChild(kit.ent("Entity", n.id, ["light", "switch", "fan", "cover"], (v) => {
+      n.id = v || "";
+      const st = v && this._hass.states[v];
+      n.key = guessLightKey(v, st && st.attributes.friendly_name);
+    }, "light.kitchen_cans"));
+    box.appendChild(pickField("Kind", LIGHT_GROUPS.find(([, k]) => k === n.key)[0],
+      LIGHT_GROUPS.map(([l]) => l),
+      (l) => { n.key = (LIGHT_GROUPS.find(([x]) => x === l) || [])[1] || "light_entities"; }, true));
+    const go = document.createElement("button");
+    go.className = "primary";
+    go.textContent = "Add";
+    go.disabled = !n.id;
+    go.addEventListener("click", () => {
+      if (!roomAddEntity(this._room, n.id, n.key)) {
+        this._say("This room already has that one.", "err");
+        return;
+      }
+      this._lbNew = null;
+      this._lbRender(); this._lbChanged();
+    });
+    const cancel = document.createElement("button");
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => { this._lbNew = null; this._lbRender(); });
+    box.append(go, cancel);
+    return box;
+  },
+
   _lbRow(it, list, i) {
     const row = document.createElement("div");
     row.className = "it" + (it.heading !== undefined ? " head" : "")
@@ -12130,6 +12211,17 @@ const LayoutUI = {
     });
     row.appendChild(move);
 
+    if (it.entity && LIGHT_GROUPS.some(([, k]) => lightIds(this._room[k]).includes(it.entity))) {
+      const del = document.createElement("button");
+      del.className = "btn";
+      del.title = "Remove from this room";
+      del.innerHTML = `<ha-icon icon="mdi:close"></ha-icon>`;
+      del.addEventListener("click", () => {
+        roomDropEntity(this._room, it.entity);
+        this._lbRender(); this._lbChanged();
+      });
+      row.appendChild(del);
+    }
     if (it.heading !== undefined || it.card || it.block || it.gap || it.zone
         || it.sensor || it.pump || it.heater || it.water_action || it.gate) {
       const del = document.createElement("button");
@@ -12444,7 +12536,15 @@ const LayoutUI = {
     reset.addEventListener("click", () => {
       delete r.layout; delete r.hidden; this._lbRender(); this._lbChanged();
     });
-    bar.append(addHead, addBlock, addCard, addGap, addGroup, reset);
+    const addEnt = document.createElement("button");
+    addEnt.textContent = "+ Light / fan";
+    addEnt.title = "Add a light, shade, fan or water feature to this room";
+    addEnt.addEventListener("click", () => {
+      this._lbNew = this._lbNew ? null : { id: "", key: "light_entities" };
+      this._lbRender();
+    });
+    bar.append(addEnt, addHead, addBlock, addCard, addGap, addGroup, reset);
+    if (this._lbNew) bar.appendChild(this._lbAddRow());
 
     // ---- Available: owned but not placed ----
     const cats = this._lbAvail();
@@ -12857,8 +12957,11 @@ const PANEL_USED = {
  * and offered as a button under "This room has no...", the same as the
  * panels. `shown` remembers a group revealed by one. */
 const ROOM_PAGE_FIELDS = ["tile_size", "popup_hash", "page_path", "popup_width"];
+const LAYOUT_OWNS = ["Lights", "Fans"];
 function roomFormGroups(room) {
+  const laid = Array.isArray(room.layout) && room.layout.length > 0;
   return ROOM_SCHEMA.filter((f) => f.type === "expandable" && f.title !== "Media")
+    .filter((f) => !(laid && LAYOUT_OWNS.includes(f.title)))
     .map((f) => ({ title: f.title, used: f.schema.some((x) => {
       const v = room[x.name];
       return Array.isArray(v) ? v.length > 0 : !!v;
@@ -12872,6 +12975,7 @@ function roomFormSchema(room, simple, shown, expanded) {
     if (ROOM_PAGE_FIELDS.includes(f.name)) { page.push(f); continue; }
     if (f.type === "expandable") {
       const g = roomFormGroups(room).find((x) => x.title === f.title);
+      if (!g) continue;                    // the layout has it
       if (simple && !(g && g.used) && !(shown || {})["form:" + f.title]) continue;
       out.push({ ...f, expanded: !!expanded || !!(shown || {})["form:" + f.title] });
     } else out.push(f);
