@@ -58,6 +58,7 @@ from .const import (
     NOTIFY_FIELDS,
     CHIPS_FILE,
     HOUSE_FILE,
+    HOUSE_PAGE_BASE,
     NOTIFY_PLATFORMS,
     NOTIFY_ANDROID_IMPORTANCE,
     NOTIFY_ANDROID_CRITICAL_CHANNEL,
@@ -772,7 +773,7 @@ class CharroNotifier:
                 out[state.entity_id] = cat
         return out
 
-    def _rooms_index(self, rooms: dict) -> dict[str, dict]:
+    def _rooms_index(self, rooms: dict, page_base: str | None = None) -> dict[str, dict]:
         """Entity -> which room mentions it, for the label only.
 
         Membership is the checklist's business, not a room's. This is here
@@ -783,7 +784,8 @@ class CharroNotifier:
         for key, r in (rooms or {}).items():
             if not isinstance(r, dict):
                 continue
-            base = {"name": r.get("room_name") or key, "url": r.get("page_path") or ""}
+            base = {"name": r.get("room_name") or key,
+                    "url": r.get("page_path") or page_path(page_base, key)}
             for field, cat in (("alert_sensors", "doors"), ("locks", "locks")):
                 for raw in r.get(field) or []:
                     eid = raw if isinstance(raw, str) else (raw or {}).get("entity")
@@ -828,7 +830,8 @@ class CharroNotifier:
         off = set(watch_cfg.get("off") or [])
         override = watch_cfg.get("cat") or {}
         data = await self.hass.async_add_executor_job(_read_all, self.path)
-        self._room_index = self._rooms_index(data.get("rooms") or {})
+        self._room_index = self._rooms_index(
+            data.get("rooms") or {}, (data.get("house") or {}).get("page_base"))
         index = self._room_index
 
         watching: dict[str, dict] = {}
@@ -1815,6 +1818,19 @@ def _delete_room(path: str, key: str) -> None:
 
 
 # ------------------------------------------------------------ websocket --
+
+
+def page_path(base: str | None, room: str) -> str:
+    """A room's page when it doesn't name one - the same rule as the cards'
+    pagePath, so Tidy can drop a page_path that only repeats it."""
+    if not room:
+        return ""
+    b = str(base if base not in (None, "") else HOUSE_PAGE_BASE).strip() or HOUSE_PAGE_BASE
+    if "{room}" in b:
+        return b.replace("{room}", room)
+    if not b.startswith("/"):
+        b = "/" + b
+    return b.rstrip("/") + "/" + room
 
 
 SERVICE_WAKE_SCREEN = "wake_screen"

@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.177.0";
+const VERSION = "5.178.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -417,6 +417,42 @@ function pagePath(base, room) {
   if (b.includes("{room}")) return b.split("{room}").join(room);
   if (!b.startsWith("/")) b = "/" + b;
   return b.replace(/\/+$/, "") + "/" + room;
+}
+
+/* What Tidy would take out of a room, without touching it: empty values,
+ * and the two paths that only repeat what a blank already means. Returns
+ * { room, removed: [{ path, why }] }. Keys starting with _ are left alone -
+ * they are put there at load, not written by anyone. */
+function roomTidy(key, room, house) {
+  const r = JSON.parse(JSON.stringify(room || {}));
+  const removed = [];
+  const empty = (v) => v === "" || v === null
+    || (Array.isArray(v) && !v.length)
+    || (v && typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length);
+  const sweep = (obj, at) => {
+    for (const k of Object.keys(obj)) {
+      if (k.startsWith("_")) continue;
+      if (empty(obj[k])) { delete obj[k]; removed.push({ path: at + k, why: "empty" }); }
+    }
+  };
+  sweep(r, "");
+  if (r.popup_hash && r.room_name) {
+    const def = "#" + slugify(r.room_name);
+    const cur = String(r.popup_hash).startsWith("#") ? r.popup_hash : "#" + r.popup_hash;
+    if (cur === def) { delete r.popup_hash; removed.push({ path: "popup_hash", why: "same as the default" }); }
+  }
+  if (r.page_path && key && r.page_path === pagePath(house && house.page_base, key)) {
+    delete r.page_path; removed.push({ path: "page_path", why: "same as the default" });
+  }
+  const v = r.video;
+  if (v && typeof v === "object") {
+    (v.displays || []).forEach((d, i) => { if (d && typeof d === "object") sweep(d, `video/displays/${i}/`); });
+    for (const [n, src] of Object.entries(v.sources || {}))
+      if (src && typeof src === "object") sweep(src, `video/sources/${n}/`);
+    sweep(v, "video/");
+    if (empty(v)) { delete r.video; removed.push({ path: "video", why: "empty" }); }
+  }
+  return { room: r, removed };
 }
 
 const roomHash = (c) => {
@@ -14168,7 +14204,13 @@ class CharroRoomsEditor extends HTMLElement {
     this._save = document.createElement("button");
     this._save.className = "primary";
     this._save.addEventListener("click", () => this._doSave());
-    bar.append(sp, auto, histWrap, this._revert, this._save);
+    /* Tidy: what the room carries that does nothing, shown and asked
+     * before it goes. A save keeps the version it replaced, as ever. */
+    const tidy = document.createElement("button");
+    tidy.textContent = "Tidy";
+    tidy.title = "Remove empty fields and values that only repeat the default";
+    tidy.addEventListener("click", () => this._tidy());
+    bar.append(sp, auto, tidy, histWrap, this._revert, this._save);
 
     /* Three columns that scroll on their own. Reaching row 30 of the layout
      * shouldn't scroll the form and the preview off the top. */
@@ -16745,6 +16787,21 @@ class CharroRoomsEditor extends HTMLElement {
     cap.textContent = "Remotes with no screen picker";
     box.appendChild(cap);
     this._remotesInto(box);
+  }
+
+  async _tidy() {
+    if (!this._room) return;
+    let house = {};
+    try { house = await loadHouse(this._hass); } catch (e) { /* defaults */ }
+    const key = this._room.room;
+    const { room, removed } = roomTidy(key, this._room, house);
+    if (!removed.length) { this._say("Nothing to tidy in this room.", "ok"); return; }
+    const list = removed.map((x) => `\u2022 ${x.path} (${x.why})`).join("\n");
+    if (!confirm(`Remove ${removed.length} thing${removed.length > 1 ? "s" : ""} from this room?\n\n${list}`)) return;
+    this._room = room;
+    this._say(`Tidied ${removed.length}. History has the version before.`, "ok");
+    this._renderForm();
+    this._renderPreview();
   }
 
   /* ROOM_SCHEMA is shared with the dashboard card editor, which has no
