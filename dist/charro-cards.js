@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.197.0";
+const VERSION = "5.198.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6707,10 +6707,55 @@ function rmCall(t, id, vol, custom) {
   return drv ? drv.call(t, id) : null;
 }
 
-/* The layout for a driver: the house's own, else the built-in one. */
-function rmLayout(kind, house) {
+/* An old universal-remote template as a Charro layout: the same rows, the
+ * same buttons, and their icons and labels, so a remote looks as it did. */
+const RM_NAME_MAP = [[/circle|^circlepad$/, "pad"], [/^(custom_)?power$/, "power"], [/^source$|input/, "input"],
+  [/^back$|_back$/, "back"], [/^menu$/, "menu"], [/^home$|_home$/, "home"], [/info/, "info"], [/guide/, "guide"],
+  [/dvr/, "dvr"], [/exit/, "exit"], [/skipback|skip_back|previous/, "skip_back"],
+  [/skipforward|skip_forward|next/, "skip_fwd"], [/rewind/, "rewind"], [/fast_?forward/, "ff"],
+  [/play_pause|_pause$|^pause$/, "play_pause"], [/volume_?down|_down$|volumedown/, "vol_down"],
+  [/volume_?up|_up$|volumeup/, "vol_up"], [/mute/, "mute"], [/channel_?up/, "ch_up"], [/channel_?down/, "ch_down"]];
+function rmFromTemplate(tpl) {
+  if (!tpl || !Array.isArray(tpl.rows)) return null;
+  const acts = {};
+  for (const a of tpl.custom_actions || []) if (a && a.name) acts[a.name] = a;
+  const look = {};
+  const idOf = (name) => {
+    if (name == null) return "_";
+    const n = String(name).toLowerCase();
+    if (/^text_/.test(n) || /recall/.test(n)) return null;
+    const a = acts[name];
+    if (a && a.type === "circlepad") return "pad";
+    /* a custom button that calls volume is volume, whatever it's named */
+    const svc = a && a.tap_action && (a.tap_action.perform_action || a.tap_action.service) || "";
+    const bySvc = { "media_player.volume_up": "vol_up", "media_player.volume_down": "vol_down",
+      "media_player.volume_mute": "mute" }[svc];
+    if (bySvc) return bySvc;
+    const dig = n.match(/(?:^|_)(\d)$/);
+    let id = dig ? "n" + dig[1] : (RM_NAME_MAP.find(([re]) => re.test(n.replace(/^(dish|custom|xbox|atv|sb)_/, ""))) || [])[1];
+    if (!id) return null;
+    if (/channel/.test(n)) id = /up/.test(n) ? "ch_up" : "ch_down";
+    if (a && (a.icon || a.label) && id !== "pad") {
+      look[id] = {};
+      if (a.icon) look[id].icon = a.icon;
+      if (a.label) look[id].label = a.label;
+      else if (!a.icon) look[id].label = (RM_BTN[id] || [])[1] || String(name);
+    } else if (a && !a.icon && id !== "pad" && /^(dvr|guide)$/.test(id)) {
+      look[id] = { label: RM_BTN[id][1] };
+    }
+    return id;
+  };
+  const rows = tpl.rows.map((r) => (Array.isArray(r) ? r : [r]).map(idOf).filter((x) => x !== null))
+    .filter((r) => r.some((x) => x !== "_"));
+  return rows.length ? { rows, custom: {}, look } : null;
+}
+
+/* The layout for a driver: the house's own, else the source's old remote,
+ * else the built-in one. */
+function rmLayout(kind, house, tpl) {
   const own = house && house.remote_layouts && house.remote_layouts[kind];
-  return own && Array.isArray(own.rows) && own.rows.length ? own : { rows: RM_LAYOUT, custom: {} };
+  if (own && Array.isArray(own.rows) && own.rows.length) return own;
+  return rmFromTemplate(tpl) || { rows: RM_LAYOUT, custom: {} };
 }
 
 function rmNavMode(set) {
@@ -6723,15 +6768,17 @@ function rmNavMode(set) {
 
 const RM_CSS = `
 .crm{ display:flex; flex-direction:column; gap:10px; padding:4px 0 8px; user-select:none; -webkit-user-select:none; }
-.crm .row{ display:flex; gap:8px; justify-content:center; }
+.crm .row{ display:flex; gap:6px; justify-content:space-evenly; }
 .crm button{ font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
-.crm .k{ flex:1 1 0; max-width:76px; height:46px; border-radius:14px; display:grid; place-items:center;
-  border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.10); }
+.crm .k{ flex:0 0 48px; width:48px; height:48px; border-radius:50%; display:grid; place-items:center;
+  border:none; background:none; padding:0; }
+.crm .k.gap{ visibility:hidden; }
 .crm .k:active, .crm .k.on{ background:rgba(127,127,127,.28); }
 .crm .k ha-icon{ --mdc-icon-size:24px; }
 .crm .k .t{ font-size:13px; font-weight:700; }
+.crm .k:has(.t){ width:auto; flex:0 0 auto; min-width:48px; padding:0 6px; border-radius:24px; }
 .crm .padw{ position:relative; display:flex; justify-content:center; }
-.crm .dpad{ position:relative; width:min(240px, 70vw); aspect-ratio:1; border-radius:50%;
+.crm .dpad{ position:relative; width:min(200px, 60vw); aspect-ratio:1; border-radius:50%;
   border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.08); }
 .crm .dpad .d{ position:absolute; display:grid; place-items:center; border:none; background:none; width:34%; height:34%; border-radius:50%; }
 .crm .dpad .d:active{ background:rgba(127,127,127,.22); }
@@ -6740,7 +6787,7 @@ const RM_CSS = `
 .crm .dpad .l{ left:2%; top:33%; } .crm .dpad .r{ right:2%; top:33%; }
 .crm .dpad .ok{ top:31%; left:31%; width:38%; height:38%; background:rgba(127,127,127,.16);
   border:1px solid var(--divider-color, rgba(255,255,255,.12)); font-weight:800; font-size:16px; }
-.crm .swipe{ width:min(260px, 76vw); aspect-ratio:1.15; border-radius:22px; touch-action:none;
+.crm .swipe{ width:min(220px, 64vw); aspect-ratio:1.1; border-radius:22px; touch-action:none;
   border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.08);
   display:grid; place-items:center; color:var(--secondary-text-color); font-size:13px; }
 .crm .swipe.hit{ background:rgba(127,127,127,.2); }
@@ -6753,7 +6800,7 @@ const RM_CSS = `
 .crm .rocks{ display:flex; justify-content:space-around; gap:16px; }
 .crm .numsh{ border:none; background:none; color:var(--secondary-text-color); font-size:13px; display:flex;
   align-items:center; gap:4px; margin:0 auto; }
-.crm .nums{ display:grid; grid-template-columns:repeat(3, 64px); gap:8px; justify-content:center; }
+.crm .nums{ display:grid; grid-template-columns:repeat(3, 48px); gap:6px 24px; justify-content:center; }
 .crm .nums .k{ max-width:none; }
 `;
 
@@ -6802,9 +6849,13 @@ function charroRemoteDom(ctx) {
     });
     for (const e of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(e, stop);
   };
+  const look = lay.look || {};
   const key = (id) => {
-    const c = custom[id];
-    const [ic, label] = c ? [c.icon || "", c.label || id] : (RM_BTN[id] || ["", id]);
+    const c = custom[id] || null;
+    const lk = look[id] || {};
+    const base = c ? [c.icon || "", c.label || id] : (RM_BTN[id] || ["", id]);
+    const ic = lk.label && !lk.icon ? "" : (lk.icon || base[0]);
+    const label = lk.label || base[1];
     const b = el("button", "k");
     if (ic) b.appendChild(icon(ic)); else b.appendChild(el("span", "t", label));
     b.title = label; b.dataset.tip = label;
@@ -6909,8 +6960,11 @@ function charroRemoteDom(ctx) {
       continue;
     }
     const r = el("div", "row");
-    for (const id of row) if (can(id)) r.appendChild(key(id));
-    if (r.children.length) root.appendChild(r);
+    for (const id of row) {
+      if (id === "_") r.appendChild(el("span", "k gap"));
+      else if (can(id)) r.appendChild(key(id));
+    }
+    if ([...r.children].some((x) => !x.classList.contains("gap"))) root.appendChild(r);
   }
   return root;
 }
@@ -8361,7 +8415,7 @@ class CharroVideoCard extends HTMLElement {
         const house = await (this._houseP || (this._houseP = Promise.resolve(loadHouse(h)).catch(() => ({}))));
         if (this._focusName() !== focus) return;
         const vol = volumeFor(d, spec);
-        const lay = rmLayout(t.kind, house);
+        const lay = rmLayout(t.kind, house, useNet ? null : this._templates[spec.use]);
         if (t.kind === "harmony" && lay.cmds && lay.cmds[t.device])
           t.cmds = Object.assign({}, t.cmds, lay.cmds[t.device]);
         this._out.appendChild(charroRemoteDom({ getHass: () => this._hass, target: t,
