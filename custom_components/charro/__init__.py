@@ -1229,6 +1229,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     websocket_api.async_register_command(hass, ws_list_snapshots)
     websocket_api.async_register_command(hass, ws_get_snapshot)
     websocket_api.async_register_command(hass, ws_find_mac)
+    websocket_api.async_register_command(hass, ws_harmony_commands)
 
     # the version a browser should be running; get_rooms hands it over so a
     # page serving a cached older bundle can notice and say so
@@ -1860,6 +1861,41 @@ def ws_find_mac(hass, connection, msg):
     """The editor's Find button: a screen's MAC, and where it was found."""
     mac, how = find_mac(hass, msg["entity_id"])
     connection.send_result(msg["id"], {"mac": mac, "from": how})
+
+
+def harmony_devices(conf: dict) -> dict[str, list[str]]:
+    """A Harmony hub's config file, as device -> its command names."""
+    out: dict[str, list[str]] = {}
+    devs = (conf or {}).get("Devices") or {}
+    if isinstance(devs, dict):
+        for label, d in devs.items():
+            cmds = (d or {}).get("commands") if isinstance(d, dict) else None
+            if isinstance(cmds, list):
+                out[str(label)] = [str(c) for c in cmds]
+    return out
+
+
+def _read_harmony(path: str) -> dict[str, list[str]]:
+    import glob
+    out: dict[str, list[str]] = {}
+    for f in sorted(glob.glob(os.path.join(path, "harmony_*.conf"))):
+        try:
+            with open(f, encoding="utf-8") as fh:
+                out.update(harmony_devices(json.load(fh)))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "charro/harmony_commands"})
+@websocket_api.async_response
+async def ws_harmony_commands(hass, connection, msg):
+    """Every Harmony device's commands, from the files the integration
+    writes (harmony_<hub>.conf in the config folder). For the remote layout
+    editor's dropdowns. Read-only."""
+    devices = await hass.async_add_executor_job(_read_harmony, hass.config.path())
+    connection.send_result(msg["id"], {"devices": devices})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "charro/get_rooms"})

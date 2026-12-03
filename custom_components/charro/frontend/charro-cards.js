@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.196.0";
+const VERSION = "5.197.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -266,6 +266,7 @@ const INTERNAL_TAGS = {
   "charro-chips-editor": "the Chips tab of Charro Config",
   "charro-house-editor": "the Settings tab of Charro Config",
   "charro-paste-editor": "the Paste tab of Charro Config",
+  "charro-remote-layout-editor": "the Charro remote layouts, in the Remotes tab",
   "charro-people-editor": "the People tab of Charro Config",
   "charro-notify-editor": "the Notifications tab of Charro Config",
   "charro-config-panel": "the Charro Config sidebar panel itself",
@@ -6693,6 +6694,8 @@ function rmTarget(spec, hass, d, tpl, useNet, net) {
 
 /* The call a button makes, or null when this device can't do it. */
 function rmCall(t, id, vol, custom) {
+  if (custom && custom[id] && Array.isArray(custom[id].actions) && custom[id].actions.length)
+    return ["__actions", custom[id].actions];
   if (custom && custom[id] && custom[id].action) {
     const a = custom[id].action;
     const [dom, svc] = String(a.perform_action || "").split(".");
@@ -6772,6 +6775,11 @@ function charroRemoteDom(ctx) {
   const send = (id) => {
     const c = rmCall(target, id, ctx.noVol ? "" : vol, custom);
     if (!c) return;
+    try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) { /* no haptics */ }
+    if (c[0] === "__actions") {
+      Promise.resolve(runActions(H(), c[1])).catch((err) => console.error("charro-remote", id, err));
+      return;
+    }
     let [dom, svc, data, tgt] = c;
     if (data && data._toggle) {
       const st = H().states[tgt.entity_id];
@@ -8353,9 +8361,12 @@ class CharroVideoCard extends HTMLElement {
         const house = await (this._houseP || (this._houseP = Promise.resolve(loadHouse(h)).catch(() => ({}))));
         if (this._focusName() !== focus) return;
         const vol = volumeFor(d, spec);
+        const lay = rmLayout(t.kind, house);
+        if (t.kind === "harmony" && lay.cmds && lay.cmds[t.device])
+          t.cmds = Object.assign({}, t.cmds, lay.cmds[t.device]);
         this._out.appendChild(charroRemoteDom({ getHass: () => this._hass, target: t,
           vol: String(vol || "").startsWith("media_player.") ? vol : "",
-          layout: rmLayout(t.kind, house), noVol: !!bar }));
+          layout: lay, noVol: !!bar }));
         return;
       }
     }
@@ -14798,6 +14809,33 @@ class CharroRoomsEditor extends HTMLElement {
     addb.textContent = "+ Remote";
     addb.addEventListener("click", () => this._newRemote());
     this._rail.appendChild(addb);
+
+    /* The Charro remote's layouts, one per kind of device. */
+    const ch = document.createElement("div");
+    ch.className = "railhd";
+    ch.textContent = "Charro remote";
+    this._rail.appendChild(ch);
+    for (const [k, label] of RM_KINDS) {
+      const b = document.createElement("button");
+      b.className = "railit" + (this._mode === "layout" && this._lkind === k ? " on" : "");
+      b.textContent = label;
+      b.addEventListener("click", () => this._openLayout(k));
+      this._rail.appendChild(b);
+    }
+  }
+
+  _openLayout(kind) {
+    this._mode = "layout";
+    this._lkind = kind;
+    this._left.innerHTML = "";
+    if (this._prevWrap) this._prevWrap.innerHTML = "";
+    const ed = document.createElement("charro-remote-layout-editor");
+    ed.hass = this._hass;
+    ed.kind = kind;
+    this._left.appendChild(ed);
+    this._layoutEd = ed;
+    this._renderRail();
+    this._say("");
   }
 
   /* The tabs in the Charro Config panel switch this. One editor element
@@ -20391,6 +20429,340 @@ class CharroPasteEditor extends HTMLElement {
   }
 }
 def("charro-paste-editor", CharroPasteEditor);
+
+/* ================================================ REMOTE LAYOUT EDITOR == */
+/*
+ * The Charro remote's layout, per kind of device, by drag and drop. Rows of
+ * buttons; drag a button to move it, drag one from Available into a row,
+ * or onto "new row". Tapping an Available button puts it at the end of the
+ * last row, for a finger that would rather not drag. Your own buttons run
+ * any actions. For Harmony, each device can have its own command per
+ * button, picked from the hub's own list. Saved to the house settings.
+ */
+const RM_KINDS = [["webos", "LG webOS"], ["androidtv", "Android TV"], ["harmony", "Harmony"],
+  ["xbox", "Xbox"], ["appletv", "Apple TV"]];
+const RM_GROUPED = new Set(["up", "down", "left", "right", "ok", "vol_up", "vol_down", "mute", "ch_up", "ch_down",
+  "n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9"]);
+
+/* Ids a layout could still place: blocks and buttons not on any row. */
+function rmAvail(rows, custom) {
+  const placed = new Set((rows || []).flat());
+  const ids = Object.keys(RM_BLOCKS).concat(Object.keys(RM_BTN).filter((k) => !RM_GROUPED.has(k)))
+    .concat(Object.keys(custom || {}));
+  return ids.filter((k) => !placed.has(k));
+}
+
+/* Move an id: from {r, i} (or null, from Available) to {r, i} (r past the
+ * end makes a new row). Empty rows close up. Returns new rows. */
+function rmMove(rows, id, from, to) {
+  const out = (rows || []).map((r) => r.slice());
+  if (from) out[from.r].splice(from.i, 1);
+  let tr = to.r, ti = to.i;
+  if (from && from.r === tr && from.i < ti) ti--;
+  if (tr >= out.length) { out.push([id]); }
+  else out[tr].splice(Math.max(0, Math.min(ti, out[tr].length)), 0, id);
+  return out.filter((r) => r.length);
+}
+function rmRemove(rows, at) {
+  const out = (rows || []).map((r) => r.slice());
+  out[at.r].splice(at.i, 1);
+  return out.filter((r) => r.length);
+}
+
+const RL_CSS = `
+.rl{ display:flex; flex-direction:column; gap:10px; padding:12px 16px; }
+.rl h3{ margin:0; font-size:16px; }
+.rl .hint{ font-size:12.5px; color:var(--secondary-text-color); }
+.rl .rows{ display:flex; flex-direction:column; gap:8px; }
+.rl .row{ display:flex; flex-wrap:wrap; gap:6px; min-height:40px; padding:6px; border-radius:12px;
+  border:1px dashed var(--divider-color, rgba(255,255,255,.2)); align-items:center; }
+.rl .row.new{ justify-content:center; color:var(--secondary-text-color); font-size:12.5px; }
+.rl .row.drop{ border-color:var(--primary-color); background:rgba(127,127,127,.08); }
+.rl .chip{ display:inline-flex; align-items:center; gap:4px; padding:5px 8px; border-radius:10px; cursor:grab;
+  background:rgba(127,127,127,.14); border:1px solid var(--divider-color, rgba(255,255,255,.12));
+  font-size:13px; touch-action:none; user-select:none; -webkit-user-select:none; }
+.rl .chip.blk{ background:rgba(var(--rgb-primary-color, 3,169,244),.18); font-weight:600; }
+.rl .chip.ghost{ opacity:.35; }
+.rl .chip ha-icon{ --mdc-icon-size:18px; }
+.rl .chip .x{ border:none; background:none; color:var(--secondary-text-color); cursor:pointer; padding:0 0 0 2px; font:inherit; }
+.rl .tray{ display:flex; flex-wrap:wrap; gap:6px; padding:8px; border-radius:12px; background:rgba(127,127,127,.06); }
+.rl .bar{ display:flex; gap:8px; flex-wrap:wrap; }
+.rl .bar button, .rl .cust button{ font:inherit; padding:6px 12px; border-radius:10px; cursor:pointer;
+  border:1px solid var(--divider-color, rgba(255,255,255,.15)); background:rgba(127,127,127,.1); color:inherit; }
+.rl .bar .primary{ background:var(--primary-color); color:var(--text-primary-color, #fff); border-color:transparent; }
+.rl .cust{ display:flex; flex-direction:column; gap:8px; padding:8px; border-radius:12px; border:1px solid var(--divider-color); }
+.rl .vfield{ display:flex; flex-direction:column; gap:4px; font-size:13px; }
+.rl select, .rl input[type=text]{ font:inherit; padding:6px 8px; border-radius:8px; color:inherit;
+  background:rgba(127,127,127,.1); border:1px solid var(--divider-color, rgba(255,255,255,.15)); }
+.rl .prev{ max-width:360px; padding:10px; border-radius:16px; border:1px solid var(--divider-color); }
+.rl .status{ font-size:13px; min-height:1em; }
+.rl .status.err{ color:var(--error-color, #e53935); }
+.rl .status.ok{ color:var(--success-color, #43a047); }
+`;
+
+class CharroRemoteLayoutEditor extends HTMLElement {
+  setConfig(c) { this._config = c || {}; }
+  set kind(k) { this._kind = k; this._lay = null; if (this._hass) this._load(); }
+  set hass(h) { const first = !this._hass; this._hass = h; if (first && this._kind) this._load(); }
+
+  async _load() {
+    let house = {};
+    try { invalidateRooms(); house = await loadHouse(this._hass); } catch (e) { /* defaults */ }
+    this._house = house || {};
+    const own = this._house.remote_layouts && this._house.remote_layouts[this._kind];
+    this._lay = JSON.parse(JSON.stringify(own && own.rows ? own : { rows: RM_LAYOUT, custom: {}, cmds: {} }));
+    this._lay.custom = this._lay.custom || {};
+    this._lay.cmds = this._lay.cmds || {};
+    this._orig = JSON.stringify(this._lay);
+    if (this._kind === "harmony" && !this._hcmds) {
+      try { this._hcmds = (await this._hass.callWS({ type: "charro/harmony_commands" })).devices || {}; }
+      catch (e) { this._hcmds = {}; }
+    }
+    this._render();
+  }
+
+  _say(m, cls) { if (this._st) { this._st.textContent = m; this._st.className = "status " + (cls || ""); } }
+
+  _label(id) {
+    const c = this._lay.custom[id];
+    if (c) return [c.icon || "mdi:gesture-tap-button", c.label || id];
+    if (RM_BLOCKS[id]) return ["mdi:view-grid-outline", RM_BLOCKS[id]];
+    return RM_BTN[id] || ["", id];
+  }
+
+  _chip(id, at) {
+    const c = document.createElement("span");
+    c.className = "chip" + (RM_BLOCKS[id] ? " blk" : "");
+    const [ic, label] = this._label(id);
+    if (ic) { const i = document.createElement("ha-icon"); i.setAttribute("icon", ic); c.appendChild(i); }
+    const t = document.createElement("span"); t.textContent = label; c.appendChild(t);
+    if (at) {
+      const x = document.createElement("button");
+      x.className = "x"; x.textContent = "×"; x.title = "Take it off the remote";
+      x.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+      x.addEventListener("click", () => { this._lay.rows = rmRemove(this._lay.rows, at); this._render(); });
+      c.appendChild(x);
+    } else {
+      c.title = "Drag onto a row, or tap to add it to the end";
+    }
+    this._drag(c, id, at);
+    return c;
+  }
+
+  /* Pointer-event dragging (HTML5 drag never fires on iOS). A press that
+   * barely moves is a tap. */
+  _drag(chip, id, from) {
+    chip.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      const x0 = ev.clientX, y0 = ev.clientY;
+      let ghost = null, over = null;
+      const where = (x, y) => {
+        const root = this.shadowRoot;
+        const hit = (root.elementFromPoint ? root.elementFromPoint(x, y) : null) || document.elementFromPoint(x, y);
+        let n = hit;
+        while (n && !(n.dataset && n.dataset.row !== undefined)) n = n.parentNode || n.host;
+        if (!n) return null;
+        const r = Number(n.dataset.row);
+        let i = (this._lay.rows[r] || []).length;
+        const chips = [...n.querySelectorAll(".chip")];
+        for (let k = 0; k < chips.length; k++) {
+          const b = chips[k].getBoundingClientRect();
+          if (y < b.bottom && x < b.left + b.width / 2) { i = k; break; }
+        }
+        return { r, i, el: n };
+      };
+      const move = (e) => {
+        if (!ghost && Math.hypot(e.clientX - x0, e.clientY - y0) < 6) return;
+        if (!ghost) {
+          ghost = chip.cloneNode(true);
+          Object.assign(ghost.style, { position: "fixed", pointerEvents: "none", zIndex: 9999, opacity: ".9" });
+          this.shadowRoot.appendChild(ghost);
+          chip.classList.add("ghost");
+        }
+        ghost.style.left = (e.clientX - 20) + "px"; ghost.style.top = (e.clientY - 16) + "px";
+        const w = where(e.clientX, e.clientY);
+        if (over && (!w || w.el !== over)) over.classList.remove("drop");
+        over = w ? w.el : null;
+        if (over) over.classList.add("drop");
+      };
+      const up = (e) => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        if (over) over.classList.remove("drop");
+        if (!ghost) {                       // a tap
+          if (!from) {
+            const last = Math.max(0, this._lay.rows.length - 1);
+            this._lay.rows = rmMove(this._lay.rows, id, null, { r: this._lay.rows.length ? last : 0, i: 99 });
+            this._render();
+          }
+          return;
+        }
+        ghost.remove(); chip.classList.remove("ghost");
+        const w = where(e.clientX, e.clientY);
+        if (w) { this._lay.rows = rmMove(this._lay.rows, id, from, { r: w.r, i: w.i }); this._render(); }
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+  }
+
+  _render() {
+    if (!this._lay) return;
+    const root = this.shadowRoot || this.attachShadow({ mode: "open" });
+    root.innerHTML = "";
+    const style = document.createElement("style");
+    style.textContent = RL_CSS;
+    const box = document.createElement("div");
+    box.className = "rl";
+    const kindName = (RM_KINDS.find(([k]) => k === this._kind) || [])[1] || this._kind;
+    const h = document.createElement("h3"); h.textContent = `Charro remote — ${kindName}`;
+    const hint = document.createElement("div"); hint.className = "hint";
+    hint.textContent = "Drag buttons between rows, or from Available onto a row or onto “New row”. "
+      + "Buttons this kind of device can't do aren't drawn on the real remote.";
+    box.append(h, hint);
+
+    const rows = document.createElement("div"); rows.className = "rows";
+    this._lay.rows.forEach((row, r) => {
+      const rw = document.createElement("div"); rw.className = "row"; rw.dataset.row = String(r);
+      row.forEach((id, i) => rw.appendChild(this._chip(id, { r, i })));
+      rows.appendChild(rw);
+    });
+    const nr = document.createElement("div"); nr.className = "row new";
+    nr.dataset.row = String(this._lay.rows.length); nr.textContent = "New row";
+    rows.appendChild(nr);
+    box.appendChild(rows);
+
+    const ah = document.createElement("div"); ah.className = "hint"; ah.textContent = "Available";
+    const tray = document.createElement("div"); tray.className = "tray";
+    for (const id of rmAvail(this._lay.rows, this._lay.custom)) tray.appendChild(this._chip(id, null));
+    if (!tray.children.length) tray.textContent = "Everything is on the remote.";
+    box.append(ah, tray);
+
+    box.appendChild(this._customBox());
+    if (this._kind === "harmony") box.appendChild(this._cmdBox());
+
+    const bar = document.createElement("div"); bar.className = "bar";
+    const save = document.createElement("button"); save.className = "primary"; save.textContent = "Save";
+    save.disabled = JSON.stringify(this._lay) === this._orig;
+    save.addEventListener("click", () => this._save());
+    const reset = document.createElement("button"); reset.textContent = "Back to the default";
+    reset.addEventListener("click", () => {
+      this._lay = { rows: RM_LAYOUT.map((r) => r.slice()), custom: this._lay.custom, cmds: this._lay.cmds };
+      this._render();
+    });
+    const revert = document.createElement("button"); revert.textContent = "Undo changes";
+    revert.addEventListener("click", () => { this._lay = JSON.parse(this._orig); this._render(); });
+    bar.append(save, revert, reset);
+    box.appendChild(bar);
+    this._st = document.createElement("div"); this._st.className = "status";
+    box.appendChild(this._st);
+
+    const ph = document.createElement("div"); ph.className = "hint"; ph.textContent = "Preview";
+    const pv = document.createElement("div"); pv.className = "prev";
+    const ps = document.createElement("style"); ps.textContent = RM_CSS;
+    const fake = { kind: this._kind, player: "media_player.preview", remote: "remote.preview", device: "Preview" };
+    pv.append(ps, charroRemoteDom({ getHass: () => ({ states: {}, callService: () => Promise.resolve() }),
+      target: fake, vol: "media_player.preview", layout: this._lay }));
+    box.append(ph, pv);
+    root.append(style, box);
+  }
+
+  /* Your own buttons: a name, an icon, and Home Assistant's own action
+   * editor for what pressing it does. */
+  _customBox() {
+    const w = document.createElement("div"); w.className = "cust";
+    const t = document.createElement("div"); t.className = "hint"; t.textContent = "Your own buttons";
+    w.appendChild(t);
+    const kit = fieldKit(this._hass, () => this._render());
+    for (const [id, c] of Object.entries(this._lay.custom)) {
+      w.appendChild(kit.text(`${c.label || id} — name`, c.label || "", (x) => { c.label = x || id; }));
+      w.appendChild(kit.icon("Icon", c.icon || "", (x) => { if (x) c.icon = x; else delete c.icon; }));
+      if (customElements.get("ha-selector")) {
+        const sel = document.createElement("ha-selector");
+        sel.hass = this._hass;
+        sel.selector = { action: {} };
+        sel.value = c.actions || [];
+        sel.addEventListener("value-changed", (ev) => {
+          ev.stopPropagation();
+          const val = ev.detail && ev.detail.value;
+          if (val && val.length) c.actions = val; else delete c.actions;
+          this._renderSaveOnly();
+        });
+        w.appendChild(sel);
+      }
+      const rm = document.createElement("button"); rm.textContent = `Delete ${c.label || id}`;
+      rm.addEventListener("click", () => {
+        delete this._lay.custom[id];
+        this._lay.rows = this._lay.rows.map((r) => r.filter((x) => x !== id)).filter((r) => r.length);
+        this._render();
+      });
+      w.appendChild(rm);
+    }
+    const add = document.createElement("button"); add.textContent = "+ Your own button";
+    add.addEventListener("click", () => {
+      let n = 1; while (this._lay.custom["c" + n]) n++;
+      this._lay.custom["c" + n] = { label: "Button " + n, icon: "mdi:gesture-tap-button" };
+      this._render();
+    });
+    w.appendChild(add);
+    return w;
+  }
+
+  _renderSaveOnly() {
+    const b = this.shadowRoot && this.shadowRoot.querySelector(".bar .primary");
+    if (b) b.disabled = JSON.stringify(this._lay) === this._orig;
+  }
+
+  /* Harmony: which command each button sends, per device, from the hub's
+   * own list. Blank uses the usual name (DirectionUp, Select...). */
+  _cmdBox() {
+    const w = document.createElement("div"); w.className = "cust";
+    const t = document.createElement("div"); t.className = "hint";
+    t.textContent = "Harmony commands, per device — blank sends the usual name";
+    w.appendChild(t);
+    const devs = Object.keys(this._hcmds || {}).sort();
+    if (!devs.length) {
+      const n = document.createElement("div"); n.className = "hint";
+      n.textContent = "Couldn't read the hubs' command lists.";
+      w.appendChild(n);
+      return w;
+    }
+    const dev = this._hdev && devs.includes(this._hdev) ? this._hdev : devs[0];
+    w.appendChild(pickField("Device", dev, devs, (x) => { this._hdev = x; this._render(); }, true));
+    const list = this._hcmds[dev] || [];
+    const own = this._lay.cmds[dev] = this._lay.cmds[dev] || {};
+    const ids = [...new Set(this._lay.rows.flat().flatMap((x) => x === "pad" ? ["up", "down", "left", "right", "ok"]
+      : x === "ch" ? ["ch_up", "ch_down"] : x === "nums" ? [] : x === "vol" ? [] : [x]))]
+      .filter((x) => RM_BTN[x]);
+    for (const id of ids) {
+      const def = RM_DRIVERS.harmony.btn[id] || "";
+      w.appendChild(pickField(`${RM_BTN[id][1]}${def ? ` (usually ${def})` : ""}`, own[id] || "", list, (x) => {
+        if (x) own[id] = x; else delete own[id];
+        if (!Object.keys(own).length) delete this._lay.cmds[dev];
+        this._renderSaveOnly();
+      }));
+    }
+    return w;
+  }
+
+  async _save() {
+    try {
+      invalidateRooms();
+      const house = (await loadHouse(this._hass)) || {};
+      const next = JSON.parse(JSON.stringify(house));
+      next.remote_layouts = next.remote_layouts || {};
+      next.remote_layouts[this._kind] = this._lay;
+      await this._hass.callWS({ type: WS_SAVE_HOUSE, config: next });
+      invalidateRooms();
+      this._orig = JSON.stringify(this._lay);
+      this._render();
+      this._say("Saved. Remotes pick it up the next time they open.", "ok");
+    } catch (e) {
+      this._say("Didn't save: " + (e.message || e), "err");
+    }
+  }
+}
+def("charro-remote-layout-editor", CharroRemoteLayoutEditor);
 
 /* ========================================================= UNIFI PANEL == */
 /*

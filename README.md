@@ -1806,3 +1806,7 @@ A source can **open an app on the TV** (Media & remotes → the source → *Open
 ### The Charro remote
 
 **Media & remotes → More settings → Remote: Charro remote.** One remote for every device, built for a phone: power, input, home and menu; a big **D-pad** or a **swipe pad** (the button at its corner switches, remembered per phone); back, info, guide; playback; **volume** (to the receiver when there is one) and **channel** rockers; the **number pad** folded until you open it. Buttons a device can't do aren't drawn. It talks to an LG (webOS), Android TV boxes (SuperBox), anything on a Harmony hub (Dish - keeping the commands its old template used), an Xbox (Harmony, or the network when switched) and an Apple TV. Nothing redraws when you press a button.
+
+### Charro remote layouts
+
+**Charro Config → Remotes → Charro remote** has a layout per kind of device (LG webOS, Android TV, Harmony, Xbox, Apple TV). Drag buttons between rows, or from **Available** onto a row or **New row** (or tap one to add it to the end); × takes one off. **+ Your own button** adds a button with a name, an icon and any actions. For Harmony, each device can have its own command per button, picked from the hub's own list. A live preview sits underneath; **Save** writes it to the house settings.
