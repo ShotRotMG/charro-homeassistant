@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.191.0";
+const VERSION = "5.192.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -4178,6 +4178,30 @@ function charroMusic(src, list, name) {
   return l.some((x) => String(x).toLowerCase() === s) ? (name || "Music") : "";
 }
 if (typeof window !== "undefined") window.charroMusic = charroMusic;
+
+/* What the TV chip says: the room's source that's on (Dish, SuperBox,
+ * YouTube TV), the TV's own app when it's on its own apps, or "" when
+ * off. rx is what reports the input - the receiver, or the matrix select. */
+function tvChipLabel(states, tv, rx, sources) {
+  const S = sources || {};
+  const ts = tv && states && states[tv];
+  const off = (st) => !st || ["off", "standby", "unavailable", "unknown"].includes(st.state);
+  if (off(ts)) return "";
+  const tvApp = (ts.attributes && ts.attributes.source) || "";
+  const rs = rx && states[rx];
+  if (!off(rs)) {
+    const cur = String(rx).startsWith("media_player.") ? ((rs.attributes && rs.attributes.source) || "") : rs.state;
+    const hits = Object.keys(S).filter((k) => S[k] && (((S[k].input || k) === cur) || S[k].live_input === cur));
+    if (hits.length) {
+      const k = appPick(hits, S, tvApp);
+      const sp = S[k] || {};
+      return sp.view_only ? (tvApp || sp.title || k) : (sp.title || k);
+    }
+    if (cur && !charroMusic(cur)) return cur;
+  }
+  return tvApp;
+}
+if (typeof window !== "undefined") window.charroTvLabel = tvChipLabel;
 /* What a receiver is playing, when it is on a music input; null otherwise. */
 function musicNow(v, hass, rx) {
   const st = rx && hass && hass.states && hass.states[rx];
@@ -4343,7 +4367,10 @@ function roomChips(r, hass) {
     const mus = key === "receiver_entity"
       ? charroMusic((st.attributes || {}).source, musicInputs(r.video), r.video && r.video.music_name) : "";
     const at = st.attributes || {};
-    out.push({ key, icon: mus ? "mdi:music" : icon, col, text: "",
+    const tvText = key === "tv_entity"
+      ? tvChipLabel(hass.states, id, (r.video && (r.video.live_from || r.video.source_from)) || r.receiver_entity,
+                    r.video && r.video.sources) : "";
+    out.push({ key, icon: mus ? "mdi:music" : icon, col, text: tvText,
                title: mus ? `${mus}${at.media_title ? " \u2014 " + at.media_title : ""}`
                           + `${at.media_artist ? " \u00b7 " + at.media_artist : ""}`
                           : `${label} — ${st.state}`,
@@ -6045,6 +6072,8 @@ class CharroRoomCard extends CharroBase {
       projector_entity: c.projector_entity || "",
       receiver_entity: c.receiver_entity || "",
       music_inputs: musicInputs(c.video),
+      tv_rx: (c.video && (c.video.live_from || c.video.source_from)) || c.receiver_entity || "",
+      tv_sources: (c.video && c.video.sources) || {},
       music_name: (c.video && c.video.music_name) || "",
       // the icon's colour is worked out from the room's chips, by key
       room_key: (() => { const k = c.room || roomHash(c) || c.room_name || "";

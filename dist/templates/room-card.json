@@ -1057,7 +1057,7 @@
               "type": "custom:button-card",
               "entity": "[[[ return variables.tv_entity ]]]",
               "show_icon": true,
-              "show_name": false,
+              "show_name": true,
               "icon": "[[[ return variables.chips.tv.icon ]]]",
               "tap_action": {
                 "action": "[[[ return variables.tv_popup ? 'navigate' : 'more-info' ]]]",
@@ -1067,7 +1067,7 @@
               "styles": {
                 "card": [
                   {
-                    "padding": "1px 5px"
+                    "padding": "1px 6px"
                   },
                   {
                     "margin": 0
@@ -1092,6 +1092,34 @@
                   {
                     "color": "[[[\n  const c = variables.chips.tv || {};\n  if (!(!['off','unavailable','unknown','standby','idle'].includes(states[variables.tv_entity]?.state))) return variables.chips.off.fg;\n  return c.fg;\n]]]\n"
                   }
+                ],
+                "grid": [
+                  {
+                    "grid-template-areas": "\"i n\""
+                  },
+                  {
+                    "grid-template-columns": "18px auto"
+                  },
+                  {
+                    "column-gap": "4px"
+                  },
+                  {
+                    "align-items": "center"
+                  }
+                ],
+                "name": [
+                  {
+                    "font-size": "13px"
+                  },
+                  {
+                    "font-weight": 700
+                  },
+                  {
+                    "white-space": "nowrap"
+                  },
+                  {
+                    "color": "[[[\n  const c = variables.chips.tv || {};\n  if (!(!['off','unavailable','unknown','standby','idle'].includes(states[variables.tv_entity]?.state))) return variables.chips.off.fg;\n  return c.fg;\n]]]\n"
+                  }
                 ]
               },
               "card_mod": {
@@ -1100,7 +1128,8 @@
               "hold_action": {
                 "action": "more-info",
                 "entity": "[[[ return variables.tv_entity ]]]"
-              }
+              },
+              "name": "[[[\n  const v = window.charroTvLabel && window.charroTvLabel(states, variables.tv_entity, variables.tv_rx, variables.tv_sources);\n  if (!v) return '';\n  return v.length > 12 ? v.slice(0, 12) + '\\u2026' : v;\n]]]"
             }
           },
           "projector": {
