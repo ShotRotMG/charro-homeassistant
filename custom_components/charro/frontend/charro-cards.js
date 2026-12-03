@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.194.0";
+const VERSION = "5.195.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6900,11 +6900,17 @@ class CharroVideoCard extends HTMLElement {
       (v.displays || []).flatMap((d) => [sourceSelect(v, d), screenPower(d), d.live_from])));
     // the receiver's input lives in an attribute, so the state alone would
     // miss a source change entirely
+    /* On or off is all a screen's state says to this card. A TV flicks
+     * between on, idle, playing and paused with every press of Select, and
+     * redrawing the remote for each one jumped a phone to the bottom of
+     * the page. The song title only matters for the receiver, in music. */
+    const rx = this._rxId();
     return ids.map((e) => {
       const st = h.states[e];
-      return `${e}=${st ? st.state : "_"}/${(st && st.attributes && st.attributes.source) || ""}`
+      const s0 = !st ? "_" : OFFISH.includes(st.state) ? st.state : "on";
+      return `${e}=${s0}/${(st && st.attributes && st.attributes.source) || ""}`
         + `/${(st && st.attributes && st.attributes.sound_mode) || ""}`
-        + `/${(st && st.attributes && st.attributes.media_title) || ""}`;
+        + (e === rx ? `/${(st && st.attributes && st.attributes.media_title) || ""}` : "");
     }).join(";");
   }
 
@@ -7582,8 +7588,21 @@ class CharroVideoCard extends HTMLElement {
   /* The card, then the receiver's remote under it - which way the main
    * part ends (a remote, a note, the power pane) the receiver stays put. */
   async _render() {
-    await this._renderMain();
-    if (this._wrap) this._receiverPanel();
+    /* Hold the height while the remote is rebuilt: an empty card for a
+     * moment lets a phone clamp the scroll to the bottom of the page. */
+    const w = this._wrap;
+    const hgt = w && w.offsetHeight;
+    if (w && hgt) w.style.minHeight = hgt + "px";
+    try {
+      await this._renderMain();
+      if (this._wrap) this._receiverPanel();
+    } finally {
+      if (w && w.style) {
+        const release = () => { w.style.minHeight = ""; };
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(release));
+        else release();
+      }
+    }
   }
 
   /* The receiver's own remote, folded under the source remote: its inputs,
