@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.181.0";
+const VERSION = "5.182.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6605,6 +6605,33 @@ function receiverChoices(hass, cur) {
   }
   if (cur && !out.some(([id]) => id === cur)) out.push([cur, cur]);
   return out.sort((x, y) => x[1].localeCompare(y[1]));
+}
+
+/* "TV Audio shows the TV's remote." No new setting: it is the view-only
+ * source (the TV's own apps) matched to the receiver's TV-audio input, so
+ * when the receiver reports that input the card lands on the TV's remote.
+ * tvAudioInput reads it back; tvAudioSet makes or clears it. */
+function tvAudioKey(v) {
+  return Object.keys((v && v.sources) || {}).find((k) => v.sources[k] && v.sources[k].view_only) || "";
+}
+function tvAudioInput(v) {
+  const k = tvAudioKey(v);
+  return (k && v.sources[k].live_input) || "";
+}
+function tvAudioSet(v, screen, input) {
+  if (!v) return;
+  let k = tvAudioKey(v);
+  if (!input) { if (k) delete v.sources[k].live_input; return; }
+  if (!k) {
+    v.sources = v.sources || {};
+    k = v.sources.TV ? "TV (own apps)" : "TV";
+    v.sources[k] = { view_only: true };
+    if (screen) v.sources[k].media_player = screen;
+  }
+  v.sources[k].live_input = input;
+}
+function tvAudioGuess(list) {
+  return (list || []).find((x) => /^tv( audio)?$|\barc\b/i.test(String(x))) || "";
 }
 
 function receiverSet(r, id) {
@@ -16106,6 +16133,33 @@ class CharroRoomsEditor extends HTMLElement {
     });
     sl.append(slTxt, slBox);
     rxb.appendChild(sl);
+
+    {
+      const rxId = this._room.receiver_entity || v.source_from || "";
+      const rst = rxId && this._hass && this._hass.states[rxId];
+      const rlist = (rst && rst.attributes && rst.attributes.source_list) || [];
+      const scr = ((v.displays || []).map(screenTv).find((x) => String(x || "").startsWith("media_player.")) || "");
+      const cur = tvAudioInput(v);
+      const ta = document.createElement("label");
+      ta.className = "vfield";
+      ta.title = "When the receiver is on its TV-audio input - the TV playing its own apps - "
+        + "the card shows the TV's remote instead of a source's.";
+      const taTxt = document.createElement("span");
+      taTxt.textContent = "TV Audio shows the TV's remote";
+      const taBox = document.createElement("input");
+      taBox.type = "checkbox";
+      taBox.checked = !!cur;
+      taBox.addEventListener("change", () => {
+        tvAudioSet(v, scr, taBox.checked ? (tvAudioGuess(rlist) || "TV Audio") : "");
+        changed();
+      });
+      ta.append(taTxt, taBox);
+      rxb.appendChild(ta);
+      if (cur && rlist.length) {
+        rxb.appendChild(pickField("\u2026 the receiver's TV input", cur, rlist,
+          (x) => { tvAudioSet(v, scr, x || "TV Audio"); changed(); }, true));
+      }
+    }
 
     /* The receiver's own remote under the source remote: inputs, listening
      * modes and its setup menu. A Denon/Marantz does the menu over the

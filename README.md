@@ -1790,3 +1790,7 @@ In **Media & remotes**, each screen has **Wake over the network (MAC)**. **Find*
 ### Media & remotes, laid out
 
 Top to bottom: **Receiver** (one field - it's also where the live source is read from) and its switches, then **Screens**, then **Sources**. Each screen folds into **Turning it on** (MAC, Harmony fallback), **Sound** and **More**; each source into **Remote & player** and **More**. A dot on a fold means something in it is set. Everything an unusual room needs - reading the source from a matrix, Basic TV only, when the remotes show, remotes outside the picker - is under **More settings** at the bottom. **Receiver** is one fold: a dropdown of the receivers Home Assistant has, its switches, and **Swap the receiver** inside it; picking a different one shows each input the sources use next to the new receiver's list (guessed, changeable) and swaps the room over when you press **Switch**.
+
+### TV Audio shows the TV's remote
+
+In the **Receiver** fold, **TV Audio shows the TV's remote**: when the receiver is on its TV-audio input (the TV playing its own apps through eARC), the card shows the TV's own remote. It matches the room's view-only source (the TV's apps) to that input, making one if the room has none.
