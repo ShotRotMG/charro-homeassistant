@@ -136,3 +136,26 @@ notify:
       required: false
       selector:
         object:
+
+wake_screen:
+  name: Wake a screen
+  description: >-
+    Send a wake-on-LAN packet. Charro sends it itself, so the Wake on LAN
+    integration doesn't need setting up. The set has to be listening for it
+    (LG "Turn on via Wi-Fi" / Quick Start+, Samsung "Power On with Mobile").
+  fields:
+    mac:
+      name: MAC address
+      description: The screen's network address, aa:bb:cc:dd:ee:ff.
+      required: true
+      example: "20:15:de:26:33:fa"
+      selector:
+        text:
+    broadcast_address:
+      name: Broadcast address
+      description: >-
+        The TV subnet's broadcast, e.g. 192.168.1.255, when Home Assistant
+        has a second network card for it. Blank sends it everywhere.
+      required: false
+      selector:
+        text:

@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.173.0";
+const VERSION = "5.174.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -889,29 +889,31 @@ const isOff = (e) => [{ condition: "or",
  * it at the TV's own subnet rather than the whole world, which is what
  * makes the kernel pick the interface that can actually deliver it. No
  * script and nothing in configuration.yaml — the room file carries it. */
+const WAKE_FALLBACK_MS = 8000;
+
 function wakeAction(spec) {
   if (spec.wake) {
     return { action: "perform-action", perform_action: spec.wake, target: {} };
   }
-  /* Before wake-on-LAN, because a television that answers a hub is
-   * telling you the packet route has already failed. A webOS set leaves
-   * the network entirely when it is off - its media_player goes
-   * unavailable, turn_on reaches nothing, and the magic packet needs
-   * "Mobile TV On" switched on in the set to be heard at all. Infrared
-   * through a Harmony does not care whether the set has an address. */
+  /* A MAC first: a set on Ethernet that was left listening ("Turn on via
+   * Wi-Fi" / Quick Start+ on an LG) comes on every time, where infrared
+   * needs line of sight and the right command name. Charro sends the
+   * packet itself, so the Wake on LAN integration needn't be set up. The
+   * hub is still the fallback - _wake tries it when the packet didn't
+   * land - since a webOS set that wasn't left listening drops off the
+   * network entirely, and infrared does not care. */
+  if (spec.wake_mac) {
+    const data = { mac: spec.wake_mac };
+    if (spec.wake_broadcast) data.broadcast_address = spec.wake_broadcast;
+    return { action: "perform-action", perform_action: "charro.wake_screen",
+             data, target: {} };
+  }
   if (spec.wake_hub) {
     const data = { num_repeats: 1, delay_secs: 0.4, hold_secs: 0,
                    command: spec.wake_command || "PowerOn" };
     if (spec.wake_device) data.device = spec.wake_device;
     return { action: "perform-action", perform_action: "remote.send_command",
              target: { entity_id: spec.wake_hub }, data };
-  }
-  if (spec.wake_mac) {
-    const data = { mac: spec.wake_mac };
-    if (spec.wake_broadcast) data.broadcast_address = spec.wake_broadcast;
-    return { action: "perform-action",
-             perform_action: "wake_on_lan.send_magic_packet",
-             data, target: {} };
   }
   return { action: "toggle" };
 }
@@ -7062,7 +7064,8 @@ class CharroVideoCard extends HTMLElement {
   async _wake(d) {
     const p = d && d.power && screenPower(d);
     const hub = d && d.wake_hub;
-    if (!p && !hub) return;
+    const mac = d && d.wake_mac;
+    if (!p && !hub && !mac) return;
     /* What says whether it is already on: the power entity when the room
      * named one, otherwise the screen itself. A hub command may well be a
      * toggle, so firing it at a set that is already on would turn the set
@@ -7073,6 +7076,23 @@ class CharroVideoCard extends HTMLElement {
     try {
       if (p) {
         await this._hass.callService(p.split(".")[0], "turn_on", {}, { entity_id: p });
+      } else if (mac) {
+        const data = { mac };
+        if (d.wake_broadcast) data.broadcast_address = d.wake_broadcast;
+        await this._hass.callService("charro", "wake_screen", data, {});
+        /* The packet has no answer, so the screen's state is the answer.
+         * Still off after a few seconds and there is a hub: use it. */
+        if (hub) {
+          await new Promise((r) => setTimeout(r, WAKE_FALLBACK_MS));
+          const s2 = this._hass.states[watch];
+          if (!s2 || OFFISH.includes(s2.state)) {
+            const act = wakeAction(Object.assign({}, d, { wake_mac: "" }));
+            if (act.perform_action) {
+              const [dm, sv] = act.perform_action.split(".");
+              await this._hass.callService(dm, sv, act.data || {}, act.target || {});
+            }
+          }
+        }
       } else {
         const act = wakeAction(d);
         if (act.perform_action) {
@@ -15997,9 +16017,54 @@ class CharroRoomsEditor extends HTMLElement {
           "acts on a zone that is off.";
         row.appendChild(asw);
       }
+      /* Wake-on-LAN. Find asks Charro, which looks in the device registry
+       * and then for the set's address among the network's trackers. */
+      {
+        const w = document.createElement("div");
+        w.className = "vfield";
+        const t2 = document.createElement("span");
+        t2.textContent = "Wake over the network (MAC)";
+        const line = document.createElement("div");
+        line.className = "vent";
+        const inp = document.createElement("input");
+        inp.type = "text"; inp.value = d.wake_mac || "";
+        inp.placeholder = "aa:bb:cc:dd:ee:ff";
+        inp.addEventListener("change", () => {
+          const v = inp.value.trim();
+          if (v) d.wake_mac = v; else { delete d.wake_mac; delete d.wake_broadcast; }
+          changed();
+        });
+        const find = document.createElement("button");
+        find.textContent = "Find";
+        find.disabled = !d.screen;
+        find.title = "Look up this screen's MAC address";
+        find.addEventListener("click", () => {
+          this._hass.callWS({ type: "charro/find_mac", entity_id: d.screen }).then((r) => {
+            if (r && r.mac) {
+              d.wake_mac = r.mac;
+              this._say(`Found ${r.mac} from ${r.from}. Save the room to keep it.`, "ok");
+              changed();
+            } else {
+              this._say(`No MAC found: ${(r && r.from) || "unknown"}. Type it in - it's on the TV's network settings page.`, "err");
+            }
+          }).catch((e) => this._say("Couldn't look it up: " + (e.message || e), "err"));
+        });
+        line.append(inp, find);
+        w.append(t2, line);
+        w.title = "With a MAC, the screen is woken over the network - by Charro, " +
+          "and for an LG or Samsung by anything that turns it on in Home Assistant. " +
+          "The set has to be left listening: LG \u201cTurn on via Wi-Fi\u201d and Quick " +
+          "Start+, Samsung \u201cPower On with Mobile\u201d.";
+        row.appendChild(w);
+        if (d.wake_mac) {
+          row.appendChild(field("\u2026 broadcast address (optional)", d.wake_broadcast,
+            (t3) => { if (t3) d.wake_broadcast = t3.trim(); else delete d.wake_broadcast; },
+            "only for a second network card, e.g. 192.168.1.255"));
+        }
+      }
       /* The webOS fallback. A set that is off is off the network, so the
        * thing that turns it on cannot be the thing that needs it awake. */
-      const whub = ent("If it is unreachable, wake it with", d.wake_hub, ["remote"],
+      const whub = ent(d.wake_mac ? "If that doesn't wake it, use" : "If it is unreachable, wake it with", d.wake_hub, ["remote"],
         (s2) => { if (s2) d.wake_hub = s2; else delete d.wake_hub; },
         "a Harmony hub, for a TV that drops off when off");
       whub.title = "A television that leaves the network when it is off cannot " +

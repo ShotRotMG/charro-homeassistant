@@ -1777,3 +1777,13 @@ Assistant.
 - Each key in `set` replaces that whole block. A path with slashes reaches inside one (`video/sources/Dish/input`); numbers are list positions.
 - `null` in `set`, or a path in `remove`, takes it out. A list of blocks does several at once.
 - You see every add, replace and remove (with the old value) before **Apply** saves anything, and the room's history keeps the version before.
+
+### Waking a screen over the network
+
+In **Media & remotes**, each screen has **Wake over the network (MAC)**. **Find** fills it in from the device registry or from your router's device trackers (UniFi reports them).
+
+- Charro sends the wake packet itself (`charro.wake_screen`), so the Wake on LAN integration doesn't need setting up.
+- For an LG (webOS) or Samsung screen with a MAC, `media_player.turn_on` then works from anywhere in Home Assistant - no "turn on" automation needed.
+- A Harmony hub set under it becomes the fallback: if the screen is still off 8 seconds after the packet, Charro sends the hub command.
+- The TV has to be left listening: LG **Turn on via Wi-Fi** and **Quick Start+**, Samsung **Power On with Mobile**.
+

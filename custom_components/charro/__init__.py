@@ -41,6 +41,7 @@ from homeassistant.loader import async_get_integration
 import homeassistant.util.dt as dt_util
 
 from .access import AccessError, CharroAccess
+from .wake import CharroWaker, async_wake, find_mac, mac_hex
 from .const import (
     BUNDLE,
     KEEP_QUIET_SECONDS,
@@ -1180,6 +1181,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await keeper.async_rescan()
     store["keeper"] = keeper
 
+    # Screens with a MAC: turn_on works for them from anywhere
+    async def _rooms_now() -> dict:
+        return (await hass.async_add_executor_job(_read_all, _rooms_dir(hass)))["rooms"]
+
+    waker = CharroWaker(hass, _rooms_now)
+    store["waker"] = waker
+    if hass.state is CoreState.running:
+        await waker.async_rescan()
+    else:
+        # webostv and samsungtv have to be set up before their trigger exists
+        async def _wake_when_up(_event) -> None:
+            await waker.async_rescan()
+
+        store["waker_started"] = hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STARTED, _wake_when_up
+        )
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_WAKE_SCREEN,
+        functools.partial(_async_wake_screen, hass),
+        schema=WAKE_SCREEN_SCHEMA,
+    )
+
     # People whose access is paused: kept in .storage, not the rooms folder
     access = CharroAccess(hass, Store(hass, 1, f"{DOMAIN}_access"))
     await access.async_load()
@@ -1201,6 +1225,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     websocket_api.async_register_command(hass, ws_delete_room)
     websocket_api.async_register_command(hass, ws_list_snapshots)
     websocket_api.async_register_command(hass, ws_get_snapshot)
+    websocket_api.async_register_command(hass, ws_find_mac)
 
     # the version a browser should be running; get_rooms hands it over so a
     # page serving a cached older bundle can notice and say so
@@ -1233,7 +1258,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         frontend.async_remove_panel(hass, legacy)
     hass.services.async_remove(DOMAIN, SERVICE_VOLUME_STEP)
     hass.services.async_remove(DOMAIN, SERVICE_NOTIFY)
-    for key in ("notifier_stop", "notifier_started"):
+    hass.services.async_remove(DOMAIN, SERVICE_WAKE_SCREEN)
+    waker = store.pop("waker", None)
+    if waker is not None:
+        waker.stop()
+    for key in ("notifier_stop", "notifier_started", "waker_started"):
         unsub = store.pop(key, None)
         if unsub:
             unsub()
@@ -1788,6 +1817,35 @@ def _delete_room(path: str, key: str) -> None:
 # ------------------------------------------------------------ websocket --
 
 
+SERVICE_WAKE_SCREEN = "wake_screen"
+WAKE_SCREEN_SCHEMA = vol.Schema({
+    vol.Required("mac"): cv.string,
+    vol.Optional("broadcast_address"): cv.string,
+})
+
+
+async def _async_wake_screen(hass, call) -> None:
+    """The magic packet, sent by Charro itself - no wake_on_lan setup needed."""
+    mac = call.data["mac"]
+    if not mac_hex(mac):
+        raise HomeAssistantError(f"{mac} is not a MAC address")
+    try:
+        await async_wake(hass, mac, call.data.get("broadcast_address"))
+    except OSError as err:
+        raise HomeAssistantError(f"couldn't send the wake packet: {err}") from err
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "charro/find_mac", vol.Required("entity_id"): cv.string}
+)
+@callback
+def ws_find_mac(hass, connection, msg):
+    """The editor's Find button: a screen's MAC, and where it was found."""
+    mac, how = find_mac(hass, msg["entity_id"])
+    connection.send_result(msg["id"], {"mac": mac, "from": how})
+
+
 @websocket_api.websocket_command({vol.Required("type"): "charro/get_rooms"})
 @websocket_api.async_response
 async def ws_get_rooms(hass, connection, msg):
@@ -1850,6 +1908,9 @@ async def ws_save_room(hass, connection, msg):
     keeper = hass.data.get(DOMAIN, {}).get("keeper")
     if keeper is not None:
         hass.async_create_task(keeper.async_rescan())
+    waker = hass.data.get(DOMAIN, {}).get("waker")
+    if waker is not None:
+        hass.async_create_task(waker.async_rescan())
     connection.send_result(msg["id"], {"path": os.path.join(path, f"{key}.json")})
 
 

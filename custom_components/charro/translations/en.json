@@ -24,6 +24,20 @@
           "description": "How far to move, counted in the entity's own step size. Negative turns it down."
         }
       }
+    },
+    "wake_screen": {
+      "name": "Wake a screen",
+      "description": "Send a wake-on-LAN packet. Charro sends it itself, so the Wake on LAN integration doesn't need setting up.",
+      "fields": {
+        "mac": {
+          "name": "MAC address",
+          "description": "The screen's network address, aa:bb:cc:dd:ee:ff."
+        },
+        "broadcast_address": {
+          "name": "Broadcast address",
+          "description": "The TV subnet's broadcast, e.g. 192.168.1.255, when Home Assistant has a second network card for it. Blank sends it everywhere."
+        }
+      }
     }
   }
 }
