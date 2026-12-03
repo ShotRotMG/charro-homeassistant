@@ -82,6 +82,22 @@ eq(T.tvAudioGuess(["SAT"]), "", "none when there isn't one");
   eq(T.tvInputFor({ tv_input: "HDMI 3" }, ["Denon"]), "HDMI 3", "a screen's own setting wins");
   eq(T.tvInputFor({}, ["HDMI 1", "HDMI 2"]), "", "no guess when nothing names the receiver");
 }
+
+// picking Screen (the TV's own apps): the Denon goes to TV Audio
+{
+  const RX = "media_player.denon", TV = "media_player.lg";
+  const v = { source_from: RX, displays: [{ name: "TV", screen: TV }],
+    sources: { SuperBox: { input: "Media Player" }, Screen: { view_only: true, live_input: "TV Audio", media_player: TV } } };
+  const calls = [];
+  const c = Object.create(T.CharroVideoCard.prototype);
+  c._v = v; c._config = { video: v }; c._render = () => {};
+  c._hass = { callService: async (...a) => { calls.push([a[1], a[2], a[3] && a[3].entity_id]); },
+    states: { [RX]: { state: "on", attributes: { source: "Media Player", source_list: ["Media Player", "TV Audio"] } },
+      [TV]: { state: "on", attributes: { source: "Netflix" } } } };
+  c._focusName = () => "TV"; c._display = () => v.displays[0];
+  await c._pickSource("Screen");
+  eq(calls.filter((x) => x[0] === "select_source"), [["select_source", { source: "TV Audio" }, RX]], "Screen puts the Denon on TV Audio");
+}
   console.log(fails ? `\n${fails} FAILED` : "\nall passed");
   process.exit(fails ? 1 : 0);
 })();

@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.193.0";
+const VERSION = "5.194.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -7290,9 +7290,21 @@ class CharroVideoCard extends HTMLElement {
 
     if (spec.view_only) {
       // show this remote against whatever the matrix is already doing, and
-      // route nothing
+      // route nothing...
       this._view = { key, base: this._liveInput(d) };
       await runActions(this._hass, spec.do);
+      /* ...except the TV's own apps matched to the receiver's TV Audio:
+       * picking them means "let me hear the TV", so the receiver goes
+       * there. The view override then gives way to what it reports. */
+      const sf = this._sourceFrom(d);
+      const rst = sf && sf.startsWith("media_player.") && this._hass.states[sf];
+      const list = (rst && rst.attributes && rst.attributes.source_list) || [];
+      if (spec.live_input && list.includes(spec.live_input) && rst.attributes.source !== spec.live_input) {
+        this._view = null;
+        await Promise.resolve(this._hass.callService("media_player", "select_source",
+          { source: spec.live_input }, { entity_id: sf }))
+          .catch((err) => console.error("charro-video-card: TV Audio", err));
+      }
       this._render();
       return;
     }
