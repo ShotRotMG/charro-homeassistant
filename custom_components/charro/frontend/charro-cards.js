@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.183.0";
+const VERSION = "5.184.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6882,6 +6882,10 @@ class CharroVideoCard extends HTMLElement {
       if (told !== null) return told;
       for (const [key, spec] of Object.entries(this._v.sources || {}))
         if (((spec && spec.input) || key) === cur) return key;
+      /* then by live_input: the TV's own apps have no input to pick, only
+       * one the receiver reports - TV Audio - so that is how they match */
+      for (const [key, spec] of Object.entries(this._v.sources || {}))
+        if (spec && spec.live_input === cur) return key;
       return cur;             // on an input no source in the room names
     }
     if (told !== null) return told;
