@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.188.0";
+const VERSION = "5.189.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -4177,8 +4177,14 @@ function musicNow(v, hass, rx) {
   const a = st.attributes || {};
   const name = charroMusic(a.source, musicInputs(v), v && v.music_name);
   if (!name) return null;
-  return { rx, name, source: a.source, state: st.state, title: a.media_title || "",
-    artist: a.media_artist || "", album: a.media_album_name || "", pic: a.entity_picture || "" };
+  /* A Denon on AirPlay reports the input as the title ("NET") and nothing
+   * else, so a title that is only the input name is no title. */
+  const title = a.media_title && a.media_title !== a.source ? a.media_title : "";
+  const f = Number(a.supported_features) || 0;
+  return { rx, name, source: a.source, state: st.state, title,
+    artist: a.media_artist || "", album: a.media_album_name || "", pic: a.entity_picture || "",
+    // previous 16, next 32, pause 1, play 16384 - only what the receiver takes
+    can: { prev: !!(f & 16), next: !!(f & 32), pause: !!(f & 1) || !!(f & 16384) } };
 }
 
 function waterChip(r, hass, kind) {
@@ -4292,7 +4298,8 @@ function roomChips(r, hass) {
   const sv = screenVars(r);
   for (const key of ["tv_entity", "projector_entity", "receiver_entity"]) {
     const { icon, col, label } = chipLook(key, r);
-    if (key === "receiver_entity" && (projLit || tvLit || sv.receiver_in_screen)) continue;
+    const rxMusic = key === "receiver_entity" && !!musicNow(r.video, hass, r.receiver_entity);
+    if (key === "receiver_entity" && !rxMusic && (projLit || tvLit || sv.receiver_in_screen)) continue;
     const id = key === "tv_entity" ? roomTv(r) : r[key];
     const st = id && hass.states[id];
     /* The projector keeps its chip when it is off, in the off grey, and a
@@ -7900,19 +7907,22 @@ class CharroVideoCard extends HTMLElement {
     const np = el("div", "vmnp");
     if (m.pic) { const img = el("img", "art"); img.src = m.pic; img.alt = ""; np.appendChild(img); }
     const t = el("div", "vmt");
-    t.append(el("div", "t", m.title || "Playing"), el("div", "a", [m.artist, m.album].filter(Boolean).join(" \u00b7 ")));
+    t.append(el("div", "t", m.title || "Playing"),
+      el("div", "a", [m.artist, m.album].filter(Boolean).join(" \u00b7 ")
+        || (m.title ? "" : "From a phone or computer - control it there")));
     np.appendChild(t);
     box.appendChild(np);
     const ctl = el("div", "vmc");
-    for (const [ic, svc, tip] of [["mdi:skip-previous", "media_previous_track", "Previous"],
-      [m.state === "playing" ? "mdi:pause" : "mdi:play", "media_play_pause", m.state === "playing" ? "Pause" : "Play"],
-      ["mdi:skip-next", "media_next_track", "Next"]]) {
+    const keys = [["prev", "mdi:skip-previous", "media_previous_track", "Previous"],
+      ["pause", m.state === "playing" ? "mdi:pause" : "mdi:play", "media_play_pause", m.state === "playing" ? "Pause" : "Play"],
+      ["next", "mdi:skip-next", "media_next_track", "Next"]].filter(([k]) => (m.can || {})[k]);
+    for (const [, ic, svc, tip] of keys) {
       const b = el("button", "vmk");
       b.appendChild(icon(ic)); b.title = tip; b.dataset.tip = tip;
       b.addEventListener("click", () => call(svc));
       ctl.appendChild(b);
     }
-    box.appendChild(ctl);
+    if (keys.length) box.appendChild(ctl);
     const bar = this._volumeBar(d, { volume: m.rx }, true);
     if (bar) box.appendChild(bar);
     this._out.appendChild(box);

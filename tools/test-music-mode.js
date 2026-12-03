@@ -10,9 +10,18 @@ eq(T.charroMusic("Media Player", ["Media Player"], "Tunes"), "Tunes", "the room'
 const RX = "media_player.denon";
 const h = (state, src, extra) => ({ states: { [RX]: { state, attributes: Object.assign({ source: src }, extra || {}) } } });
 eq(T.musicNow({}, h("playing", "NET", { media_title: "Billie Jean", media_artist: "Michael Jackson" }), RX),
-  { rx: RX, name: "Music", source: "NET", state: "playing", title: "Billie Jean", artist: "Michael Jackson", album: "", pic: "" },
+  { rx: RX, name: "Music", source: "NET", state: "playing", title: "Billie Jean", artist: "Michael Jackson", album: "", pic: "",
+    can: { prev: false, next: false, pause: false } },
   "what's playing");
 eq(T.musicNow({}, h("off", "NET"), RX), null, "a receiver that's off plays nothing");
+eq(T.musicNow({}, h("playing", "NET", { media_title: "NET" }), RX).title, "", "a Denon on AirPlay: the title 'NET' is no title");
+eq(T.musicNow({}, h("playing", "NET", { supported_features: 69004 }), RX).can, { prev: false, next: false, pause: false },
+  "the X1700H on NET takes no skip or pause, so none is drawn");
+eq(T.musicNow({}, h("playing", "HEOS Music", { supported_features: 16 | 32 | 1 }), RX).can, { prev: true, next: true, pause: true },
+  "one that does gets them");
+const room = { tv_entity: "media_player.lg", receiver_entity: RX };
+const hs = { states: { "media_player.lg": { state: "playing", attributes: {} }, [RX]: { state: "playing", attributes: { source: "NET" } } } };
+eq(T.roomChips(room, hs).some((c) => c.key === "receiver_entity" && c.icon === "mdi:music"), true, "the Music chip shows even with the TV on");
 eq(T.musicNow({}, h("on", "TV Audio"), RX), null, "TV Audio isn't music");
 
 /* the card: TV off, receiver on NET -> the music panel, no "no remote" note */
@@ -32,6 +41,7 @@ eq(T.musicNow({}, h("on", "TV Audio"), RX), null, "TV Audio isn't music");
   eq(m && /Billie Jean/.test(m.textContent), true, "with the song");
   eq(!!(m && m.querySelector(".vvol")), true, "and the receiver's volume");
   eq(c._wrap.querySelectorAll(".vnote").some((n) => /No remote/.test(n.textContent)), false, "and no 'no remote' note");
+  eq(!!c._wrap.querySelector(".vmc"), false, "no skip buttons the receiver can't do");
   console.log(fails ? `\n${fails} FAILED` : "\nall passed");
   process.exit(fails ? 1 : 0);
 })();
