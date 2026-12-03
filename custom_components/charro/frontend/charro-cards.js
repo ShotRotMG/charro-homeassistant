@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.200.0";
+const VERSION = "5.201.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -267,6 +267,7 @@ const INTERNAL_TAGS = {
   "charro-house-editor": "the Settings tab of Charro Config",
   "charro-paste-editor": "the Paste tab of Charro Config",
   "charro-remote-layout-editor": "the Charro remote layouts, in the Remotes tab",
+  "charro-remote-card": "a room's plain remote drawn as the Charro remote",
   "charro-people-editor": "the People tab of Charro Config",
   "charro-notify-editor": "the Notifications tab of Charro Config",
   "charro-config-panel": "the Charro Config sidebar panel itself",
@@ -1111,7 +1112,9 @@ function remoteCards(r, templates) {
       continue;
     }
     const spec = harmonyAlias(spec0);
-    const card = pruneTemplate(retargetVolume(fillTemplate(clone(tpl), spec), spec));
+    const charro = r.remote_style === "charro" || (r.video && r.video.remote_style === "charro");
+    const card = charro ? { type: "custom:charro-remote-card", spec: spec0, tpl }
+      : pruneTemplate(retargetVolume(fillTemplate(clone(tpl), spec), spec));
     const watch = remoteWatch(spec);
     if (spec.always || !watch) { out.push(card); continue; }
     out.push({ type: "conditional", conditions: isOn(watch), card });
@@ -6629,6 +6632,24 @@ const RM_DRIVERS = {
         { device: t.device, command: c, num_repeats: 1, delay_secs: 0.4, hold_secs: 0 }, { entity_id: t.remote }] : null;
     },
   },
+  samsung: {
+    label: "Samsung",
+    btn: { up: "KEY_UP", down: "KEY_DOWN", left: "KEY_LEFT", right: "KEY_RIGHT", ok: "KEY_ENTER", back: "KEY_RETURN",
+      home: "KEY_HOME", menu: "KEY_MENU", info: "KEY_INFO", guide: "KEY_GUIDE", exit: "KEY_EXIT", input: "KEY_SOURCE",
+      ch_up: "KEY_CHUP", ch_down: "KEY_CHDOWN", rewind: "KEY_REWIND", ff: "KEY_FF",
+      n0: "KEY_0", n1: "KEY_1", n2: "KEY_2", n3: "KEY_3", n4: "KEY_4", n5: "KEY_5", n6: "KEY_6",
+      n7: "KEY_7", n8: "KEY_8", n9: "KEY_9" },
+    svc: { play_pause: "media_play_pause", power: "toggle" },
+    call(t, id) {
+      if (this.svc[id] && t.player) return ["media_player", this.svc[id], {}, { entity_id: t.player }];
+      const k = this.btn[id];
+      if (!k) return null;
+      if (t.remote) return ["remote", "send_command", { command: k }, { entity_id: t.remote }];
+      // samsungtv_smart takes a key through play_media too
+      return t.player ? ["media_player", "play_media", { media_content_type: "send_key", media_content_id: k },
+        { entity_id: t.player }] : null;
+    },
+  },
   xbox: {
     label: "Xbox",
     btn: { up: "Up", down: "Down", left: "Left", right: "Right", ok: "A", back: "B", home: "Nexus",
@@ -6688,6 +6709,10 @@ function rmTarget(spec, hass, d, tpl, useNet, net) {
   const hub = s.hub || (s.remote && plat(s.remote) === "harmony" ? s.remote : "");
   if (hub && s.device) return { kind: "harmony", remote: hub, device: s.device, cmds: rmHarmonyCmds(tpl) };
   if (s.remote && plat(s.remote) === "androidtv_remote") return { kind: "androidtv", remote: s.remote };
+  const SAM = ["samsungtv_smart", "samsungtv"];
+  if ((s.remote && SAM.includes(plat(s.remote))) || (s.media_player && SAM.includes(plat(s.media_player))))
+    return { kind: "samsung", remote: s.remote && SAM.includes(plat(s.remote)) ? s.remote : "",
+             player: s.media_player || "" };
   if (s.remote && plat(s.remote) === "apple_tv") return { kind: "appletv", remote: s.remote };
   if (s.remote && plat(s.remote) === "xbox") return { kind: "xbox", remote: s.remote };
   const mp = s.media_player || screenTv(d);
@@ -6977,6 +7002,37 @@ function charroRemoteDom(ctx) {
   }
   return root;
 }
+
+/* The Charro remote as a card of its own, for a room's plain remotes (no
+ * screen switcher): { spec, tpl } - the remote's settings and its old
+ * template, for the layout. Built once; presses don't redraw it. */
+class CharroRemoteCard extends HTMLElement {
+  setConfig(c) { this._config = c || {}; this._built = false; }
+  set hass(h) { this._hass = h; if (!this._built) this._build(); }
+  getCardSize() { return 6; }
+  async _build() {
+    this._built = true;
+    const c = this._config || {};
+    const spec = c.spec || {};
+    const root = this.shadowRoot || this.attachShadow({ mode: "open" });
+    const t = rmTarget(spec, this._hass, { screen: spec.media_player || "" }, c.tpl);
+    let house = {};
+    try { house = (await loadHouse(this._hass)) || {}; } catch (e) { /* defaults */ }
+    root.innerHTML = "";
+    const st = document.createElement("style"); st.textContent = RM_CSS;
+    root.appendChild(st);
+    if (!t) {
+      const n = document.createElement("div");
+      n.textContent = "This remote's device isn't one the Charro remote knows yet.";
+      root.appendChild(n);
+      return;
+    }
+    const vol = spec.volume || spec.media_player || "";
+    root.appendChild(charroRemoteDom({ getHass: () => this._hass, target: t,
+      vol: String(vol).startsWith("media_player.") ? vol : "", layout: rmLayout(t.kind, house, c.tpl) }));
+  }
+}
+def("charro-remote-card", CharroRemoteCard);
 
 const VIDEO_CSS = `
 .vvol{ display:flex; align-items:center; gap:8px; margin:0 0 10px;
@@ -17879,6 +17935,11 @@ class CharroRoomsEditor extends HTMLElement {
     cap.className = "vcap";
     cap.textContent = "Remotes with no screen picker";
     box.appendChild(cap);
+    if ((this._room.remotes || []).length && !this._room.video) {
+      box.appendChild(this._fields(() => { this._renderVideo(); this._renderPreview(); }).sel("Remote",
+        this._room.remote_style || "", [["", "Classic (universal remote card)"], ["charro", "Charro remote (D-pad or swipe)"]],
+        (x) => { if (x) this._room.remote_style = x; else delete this._room.remote_style; }));
+    }
     this._remotesInto(box);
   }
 
@@ -20544,7 +20605,7 @@ def("charro-paste-editor", CharroPasteEditor);
  * any actions. For Harmony, each device can have its own command per
  * button, picked from the hub's own list. Saved to the house settings.
  */
-const RM_KINDS = [["webos", "LG webOS"], ["androidtv", "Android TV"], ["harmony", "Harmony"],
+const RM_KINDS = [["webos", "LG webOS"], ["samsung", "Samsung"], ["androidtv", "Android TV"], ["harmony", "Harmony"],
   ["xbox", "Xbox"], ["appletv", "Apple TV"]];
 const RM_GROUPED = new Set(["up", "down", "left", "right", "ok", "vol_up", "vol_down", "mute", "ch_up", "ch_down",
   "n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9"]);

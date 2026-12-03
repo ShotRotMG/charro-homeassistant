@@ -34,6 +34,23 @@ eq(T.rmCall({ kind: "xbox", remote: "remote.xb" }, "ch_up"), null, "an Xbox has 
 eq(T.rmTarget({ remote: "remote.hub", device: "Microsoft Game Console" }, hass, d).kind, "harmony", "Xbox is Harmony unless switched to the network");
 eq(T.rmCall({ kind: "webos" }, "c1", "", { c1: { action: { perform_action: "script.netflix", data: {} } } }), ["script", "netflix", {}, {}], "a custom button calls its own action");
 
+
+console.log("-- samsung --");
+{
+  const hs = { entities: { "remote.sam": { platform: "samsungtv_smart" }, "media_player.sam": { platform: "samsungtv_smart" } } };
+  const t = T.rmTarget({ remote: "remote.sam", media_player: "media_player.sam", use: "samsung_tv" }, hs, {});
+  eq(t, { kind: "samsung", remote: "remote.sam", player: "media_player.sam" }, "a Samsung through Samsung TV Smart");
+  eq(T.rmCall(t, "ok"), ["remote", "send_command", { command: "KEY_ENTER" }, { entity_id: "remote.sam" }], "OK is KEY_ENTER");
+  eq(T.rmCall(t, "input"), ["remote", "send_command", { command: "KEY_SOURCE" }, { entity_id: "remote.sam" }], "Input is KEY_SOURCE");
+  eq(T.rmCall(t, "power"), ["media_player", "toggle", {}, { entity_id: "media_player.sam" }], "power through the media player");
+  eq(T.rmCall({ kind: "samsung", remote: "", player: "media_player.sam" }, "back"),
+    ["media_player", "play_media", { media_content_type: "send_key", media_content_id: "KEY_RETURN" }, { entity_id: "media_player.sam" }],
+    "no remote entity: the key through play_media");
+  const cards = T.remoteCards({ remote_style: "charro", remotes: [{ use: "samsung_tv", media_player: "media_player.sam", remote: "remote.sam" }] },
+    { samsung_tv: { rows: [["back"]] } });
+  const flat = JSON.stringify(cards);
+  eq(flat.includes("custom:charro-remote-card"), true, "a room's plain remotes use the Charro remote when it asks");
+}
 console.log("-- the DOM --");
 const calls = [];
 const H = { callService: async (...a) => { calls.push(a.slice(0, 3)); }, states: hass.states, entities: hass.entities };
