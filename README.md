@@ -407,6 +407,24 @@ like the Theatre's `switch.theatre_projector`, its chip works like a TV's:
 
 A projector that isn't a screen keeps its plain toggle chip.
 
+### The receiver's own remote
+
+Tick **Receiver remote under the source remote** in Media & remotes
+(`video.receiver_remote: true`) for a **Receiver** section under the remote,
+folded until tapped: its **inputs** and **listening modes** as chips (plain
+`select_source` / `select_sound_mode`, any receiver), and a **menu pad** —
+Setup, the arrows, Enter, Back, Option, Info — shown on the screen.
+
+- A **Denon or Marantz** (`denonavr`) drives its menu over the network by
+  itself: Denon's IP-control codes (`MNMEN ON`, `MNCUP`, `MNENT`, `MNRTN`, …)
+  through `denonavr.get_command`.
+- Anything else needs a **Harmony hub** that has the receiver: pick the hub
+  and its device in the same panel (`receiver_hub`, `receiver_device`). The
+  usual Harmony names are sent (Setup, DirectionUp, Select, Return…);
+  `receiver_commands` renames any that differ.
+- **The receiver** defaults to the room's source select; set it if the
+  room's receiver is another entity.
+
 ### The Xbox remote: Harmony or the network
 
 An Xbox source's remote has a switch above it — **Harmony** or **Network**.

@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.170.0";
+const VERSION = "5.171.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6413,6 +6413,19 @@ const VIDEO_CSS = `
 :host([on-photo]) .vwrap:empty{ display:none; }
 .vrow{ display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .vrow .sp{ margin-left:auto; }
+.vrx{ margin-top:10px; border-top:1px solid var(--divider-color, rgba(127,127,127,.2)); padding-top:6px; }
+.vrxh{ display:flex; align-items:center; gap:8px; width:100%; background:none; border:none; cursor:pointer;
+  color:var(--primary-text-color); font:inherit; font-size:14px; font-weight:600; padding:6px 2px; text-align:left; }
+.vrxh span{ flex:1; }
+.vrxh ha-icon{ --mdc-icon-size:20px; color:var(--secondary-text-color); }
+.vrxcap{ font-size:11.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--secondary-text-color);
+  margin:8px 2px 4px; }
+.vrxrow{ flex-wrap:wrap; }
+.vrxpad{ display:grid; grid-template-columns:repeat(3, 52px); gap:8px; justify-content:center; margin:6px 0 4px; }
+.vrxk{ width:52px; height:44px; border-radius:12px; cursor:pointer; color:var(--primary-text-color);
+  border:1px solid var(--divider-color, rgba(127,127,127,.25)); background:rgba(127,127,127,.10);
+  display:flex; align-items:center; justify-content:center; }
+.vrxk ha-icon{ --mdc-icon-size:22px; }
 .vchip{
   display:inline-flex; align-items:center; gap:6px; cursor:pointer;
   border:1px solid var(--divider-color); background:transparent;
@@ -6449,6 +6462,32 @@ const VIDEO_CSS = `
 .vslot{ min-width:0; max-width:100%; overflow-x:auto; }
 .vslot > *{ display:block; }
 `;
+
+/* How a receiver's setup menu is driven, or null when there's no way.
+ * Denon and Marantz (denonavr): Denon's IP control codes, sent as HTTP
+ * through the integration's own get_command action. Anything else: a
+ * Harmony hub the room names (receiver_hub, receiver_device), sending the
+ * usual Harmony names for these buttons. */
+const RX_DENON_MENU = { setup: "MNMEN%20ON", up: "MNCUP", down: "MNCDN", left: "MNCLT",
+  right: "MNCRT", enter: "MNENT", back: "MNRTN", option: "MNOPT", info: "MNINF" };
+const RX_HARMONY_MENU = { setup: "Setup", up: "DirectionUp", down: "DirectionDown",
+  left: "DirectionLeft", right: "DirectionRight", enter: "Select", back: "Return",
+  option: "Options", info: "Info" };
+function rxMenuSender(hass, rx, platform, v) {
+  if (platform === "denonavr") {
+    return (k) => Promise.resolve(hass.callService("denonavr", "get_command",
+      { command: "/goform/formiPhoneAppDirect.xml?" + RX_DENON_MENU[k] }, { entity_id: rx }))
+      .catch((err) => console.error("charro-video-card: receiver menu", k, err));
+  }
+  if (v && v.receiver_hub && v.receiver_device) {
+    const names = Object.assign({}, RX_HARMONY_MENU, v.receiver_commands || {});
+    return (k) => Promise.resolve(hass.callService("remote", "send_command",
+      { device: v.receiver_device, command: names[k], num_repeats: 1, delay_secs: 0.4, hold_secs: 0 },
+      { entity_id: v.receiver_hub }))
+      .catch((err) => console.error("charro-video-card: receiver menu", k, err));
+  }
+  return null;
+}
 
 class CharroVideoCard extends HTMLElement {
   setConfig(config) {
@@ -6502,7 +6541,8 @@ class CharroVideoCard extends HTMLElement {
     // miss a source change entirely
     return ids.map((e) => {
       const st = h.states[e];
-      return `${e}=${st ? st.state : "_"}/${(st && st.attributes && st.attributes.source) || ""}`;
+      return `${e}=${st ? st.state : "_"}/${(st && st.attributes && st.attributes.source) || ""}`
+        + `/${(st && st.attributes && st.attributes.sound_mode) || ""}`;
     }).join(";");
   }
 
@@ -7097,7 +7137,94 @@ class CharroVideoCard extends HTMLElement {
     return panes;
   }
 
+  /* The card, then the receiver's remote under it - which way the main
+   * part ends (a remote, a note, the power pane) the receiver stays put. */
   async _render() {
+    await this._renderMain();
+    if (this._wrap) this._receiverPanel();
+  }
+
+  /* The receiver's own remote, folded under the source remote: its inputs,
+   * its listening modes, and its setup menu. Only for a room that asks
+   * (video.receiver_remote: true). Inputs and modes are plain media_player
+   * calls and work on any receiver Home Assistant controls. The menu needs
+   * a way in: a Denon or Marantz takes Denon's own menu commands over the
+   * network through denonavr.get_command; anything else goes through a
+   * Harmony hub, if the room names one (receiver_hub / receiver_device). */
+  _receiverPanel() {
+    const v = this._v, h = this._hass;
+    if (!v.receiver_remote || !h) return;
+    const rx = v.receiver || v.source_from || v.live_from
+      || ((v.displays || []).map((d) => d.volume).find((x) => String(x || "").startsWith("media_player.")) || "");
+    const st = rx && h.states[rx];
+    if (!st) return;
+    const a = st.attributes || {};
+    const plat = ((h.entities || {})[rx] || {}).platform || "";
+    const on = !["off", "standby", "unavailable", "unknown"].includes(st.state);
+    const el = (tag, cls, txt) => {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (txt != null) n.textContent = txt;
+      return n;
+    };
+    const icon = (x) => { const i = document.createElement("ha-icon"); i.setAttribute("icon", x); return i; };
+    const call = (dom, svc, data) => Promise.resolve(h.callService(dom, svc, data || {}, { entity_id: rx }))
+      .catch((err) => console.error("charro-video-card: receiver", svc, err));
+
+    const box = el("div", "vrx" + (this._rxOpen ? " open" : ""));
+    const head = el("button", "vrxh");
+    head.append(icon("mdi:audio-video"), el("span", "", `Receiver${on && a.source ? " · " + a.source : ""}`),
+      icon(this._rxOpen ? "mdi:chevron-up" : "mdi:chevron-down"));
+    head.dataset.tip = "The receiver's own remote"; head.dataset.tipEnt = rx;
+    head.addEventListener("click", () => { this._rxOpen = !this._rxOpen; this._render(); });
+    box.appendChild(head);
+    if (this._rxOpen) {
+      if (!on) {
+        const p = el("button", "vchip");
+        p.append(icon("mdi:power"), el("span", "", "Turn the receiver on"));
+        p.addEventListener("click", () => call("media_player", "turn_on"));
+        const r = el("div", "vrow"); r.appendChild(p); box.appendChild(r);
+      } else {
+        const chips = (label, list, cur, pick) => {
+          if (!list || !list.length) return;
+          box.appendChild(el("div", "vrxcap", label));
+          const r = el("div", "vrow vrxrow");
+          for (const x of list) {
+            const b = el("button", "vchip" + (x === cur ? " sel" : ""), x);
+            b.addEventListener("click", () => pick(x));
+            r.appendChild(b);
+          }
+          box.appendChild(r);
+        };
+        chips("Input", a.source_list, a.source, (x) => call("media_player", "select_source", { source: x }));
+        chips("Listening mode", a.sound_mode_list, a.sound_mode,
+          (x) => call("media_player", "select_sound_mode", { sound_mode: x }));
+
+        /* The menu: Denon's own codes over the network, or a Harmony hub. */
+        const MENU = [["setup", "mdi:cog", "Setup"], ["up", "mdi:chevron-up", "Up"],
+          ["info", "mdi:information-outline", "Info"], ["left", "mdi:chevron-left", "Left"],
+          ["enter", "mdi:checkbox-blank-circle-outline", "Enter"], ["right", "mdi:chevron-right", "Right"],
+          ["back", "mdi:arrow-left", "Back"], ["down", "mdi:chevron-down", "Down"],
+          ["option", "mdi:dots-horizontal", "Option"]];
+        const send = rxMenuSender(h, rx, plat, v);
+        if (send) {
+          box.appendChild(el("div", "vrxcap", "Menu (shows on the screen)"));
+          const pad = el("div", "vrxpad");
+          for (const [k, ic, label] of MENU) {
+            const b = el("button", "vrxk");
+            b.appendChild(icon(ic));
+            b.title = label; b.dataset.tip = label;
+            b.addEventListener("click", () => send(k));
+            pad.appendChild(b);
+          }
+          box.appendChild(pad);
+        }
+      }
+    }
+    this._wrap.appendChild(box);
+  }
+
+  async _renderMain() {
     const h = this._hass;
     if (!h || !this._wrap) return;
     const off = this._v.off_option || "Off";
@@ -15514,6 +15641,52 @@ class CharroRoomsEditor extends HTMLElement {
     });
     sl.append(slTxt, slBox);
     box.appendChild(sl);
+
+    /* The receiver's own remote under the source remote: inputs, listening
+     * modes and its setup menu. A Denon/Marantz does the menu over the
+     * network by itself; anything else needs a Harmony hub that has it. */
+    const rr = document.createElement("label");
+    rr.className = "vfield";
+    rr.title = "A Receiver section under the remote: its inputs, its listening modes and its "
+      + "setup menu (arrows, Enter, Back). A Denon or Marantz does the menu over the network; "
+      + "any other receiver needs a Harmony hub that has it.";
+    const rrTxt = document.createElement("span");
+    rrTxt.textContent = "Receiver remote under the source remote";
+    const rrBox = document.createElement("input");
+    rrBox.type = "checkbox";
+    rrBox.checked = !!v.receiver_remote;
+    rrBox.addEventListener("change", () => {
+      if (rrBox.checked) v.receiver_remote = true; else delete v.receiver_remote;
+      this._renderVideo(); this._renderPreview();
+    });
+    rr.append(rrTxt, rrBox);
+    box.appendChild(rr);
+    if (v.receiver_remote) {
+      const rxe = v.receiver || v.source_from || (this._room && this._room.receiver_entity) || "";
+      const plat = (((this._hass && this._hass.entities) || {})[rxe] || {}).platform || "";
+      const fk = this._fields(() => { this._renderVideo(); this._renderPreview(); });
+      box.appendChild(fk.ent("The receiver", v.receiver, ["media_player"],
+        (x) => { if (x) v.receiver = x; else delete v.receiver; },
+        rxe ? `blank: ${rxe}` : "media_player.receiver"));
+      if (plat === "denonavr") {
+        const n = document.createElement("div");
+        n.className = "vhelp";
+        n.textContent = "A Denon/Marantz: its menu, arrows, Enter and Back go straight over the network.";
+        box.appendChild(n);
+      } else {
+        const hubs = Object.keys((this._hass && this._hass.states) || {}).filter((e) => e.startsWith("remote.")
+          && Array.isArray((this._hass.states[e].attributes || {}).devices_list));
+        box.appendChild(fk.sel("Its menu through the Harmony hub", v.receiver_hub || "",
+          [["", "\u2014 none: inputs and modes only \u2014"]].concat(hubs.map((e) => [e, entLabel(e, this._hass)])),
+          (x) => { if (x) v.receiver_hub = x; else { delete v.receiver_hub; delete v.receiver_device; } }));
+        if (v.receiver_hub) {
+          const devs = hubDevices(this._hass, v.receiver_hub);
+          box.appendChild(fk.sel("\u2026 its device on that hub", v.receiver_device || "",
+            [["", "\u2014 pick \u2014"]].concat(devs.map((d2) => [d2, d2])),
+            (x) => { if (x) v.receiver_device = x; else delete v.receiver_device; }));
+        }
+      }
+    }
 
     const vb = document.createElement("label");
     vb.className = "vfield";
