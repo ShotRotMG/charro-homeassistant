@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.199.0";
+const VERSION = "5.200.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6576,6 +6576,8 @@ const RM_BTN = {
   mute: ["mdi:volume-mute", "Mute"], ch_up: ["mdi:chevron-up", "Channel up"], ch_down: ["mdi:chevron-down", "Channel down"],
 };
 for (let i = 0; i <= 9; i++) RM_BTN["n" + i] = [`mdi:numeric-${i}`, String(i)];
+for (const x of ["a", "b", "x", "y"]) RM_BTN["x" + x] = [`mdi:alpha-${x}-circle-outline`, x.toUpperCase()];
+RM_BTN.top_menu = ["mdi:menu-open", "Top menu"];
 const RM_BLOCKS = { pad: "D-pad / swipe", vol: "Volume", ch: "Channel", nums: "Number pad" };
 const RM_LAYOUT = [
   ["power", "input", "home", "menu"],
@@ -6619,6 +6621,7 @@ const RM_DRIVERS = {
       back: "Back", home: "Home", menu: "Menu", info: "Info", guide: "Guide", exit: "Exit", dvr: "DVR",
       ch_up: "ChannelUp", ch_down: "ChannelDown", play_pause: "Pause", rewind: "Rewind", ff: "FastForward",
       skip_back: "SkipBack", skip_fwd: "SkipForward", power: "PowerToggle",
+      xa: "A", xb: "B", xx: "X", xy: "Y",
       n0: "0", n1: "1", n2: "2", n3: "3", n4: "4", n5: "5", n6: "6", n7: "7", n8: "8", n9: "9" },
     call(t, id) {
       const c = (t.cmds && t.cmds[id]) || this.btn[id];
@@ -6629,7 +6632,7 @@ const RM_DRIVERS = {
   xbox: {
     label: "Xbox",
     btn: { up: "Up", down: "Down", left: "Left", right: "Right", ok: "A", back: "B", home: "Nexus",
-      menu: "Menu", info: "View" },
+      menu: "Menu", info: "View", xa: "A", xb: "B", xx: "X", xy: "Y" },
     call(t, id) {
       return this.btn[id] ? ["remote", "send_command", { command: this.btn[id] }, { entity_id: t.remote }] : null;
     },
@@ -6637,7 +6640,7 @@ const RM_DRIVERS = {
   appletv: {
     label: "Apple TV",
     btn: { up: "up", down: "down", left: "left", right: "right", ok: "select", back: "menu", home: "home",
-      play_pause: "play_pause", skip_back: "skip_backward", skip_fwd: "skip_forward" },
+      top_menu: "top_menu", play_pause: "play_pause", skip_back: "skip_backward", skip_fwd: "skip_forward" },
     call(t, id) {
       if (id === "power") return ["remote", "toggle", {}, { entity_id: t.remote }];
       return this.btn[id] ? ["remote", "send_command", { command: this.btn[id] }, { entity_id: t.remote }] : null;
@@ -6669,6 +6672,7 @@ function rmHarmonyCmds(tpl) {
     if (!cmd || !a.name || /recall/.test(a.name)) continue;
     const n = String(a.name).toLowerCase().replace(/^[a-z]+_/, "");
     if (/^\d$/.test(n)) { out["n" + n] = cmd; continue; }
+    if (/^[abxy]$/.test(n)) { out["x" + n] = cmd; continue; }
     const hit = words.find(([, re]) => re.test(n));
     if (hit && !(hit[0] in out)) out[hit[0]] = cmd;
   }
@@ -6731,6 +6735,11 @@ function rmFromTemplate(tpl) {
     const bySvc = { "media_player.volume_up": "vol_up", "media_player.volume_down": "vol_down",
       "media_player.volume_mute": "mute" }[svc];
     if (bySvc) return bySvc;
+    // an Apple TV's "menu" is its Back, and says so with its arrow
+    if (a && /arrow-left|keyboard-return|keyboard-backspace/.test(a.icon || "")) return "back";
+    if (/top_?menu/.test(n)) return "top_menu";
+    const abxy = n.match(/(?:^|_)([abxy])$/);
+    if (abxy) return "x" + abxy[1];
     const dig = n.match(/(?:^|_)(\d)$/);
     let id = dig ? "n" + dig[1] : (RM_NAME_MAP.find(([re]) => re.test(n.replace(/^(dish|custom|xbox|atv|sb)_/, ""))) || [])[1];
     if (!id) return null;

@@ -28,5 +28,22 @@ const root = T.charroRemoteDom({ getHass: () => ({ states: {}, callService: () =
   target: { kind: "harmony", remote: "remote.hub", device: "Joey", cmds: {} }, vol: "media_player.denon", layout: d });
 eq(root.querySelectorAll(".k").filter((k) => !k.className.includes("gap")).length >= 18, true, "drawn: the buttons, numbers in rows");
 eq(root.querySelectorAll(".k").some((k) => k.title === "DVR" && k.textContent === "DVR"), true, "DVR as text, as before");
+
+const atv = { rows: [["menu", "power", "top_menu", "home"], ["circlepad"], ["rewind", "previous", "play_pause", "next", "fast_forward"],
+  ["custom_down", "custom_mute", "custom_up"]],
+  custom_actions: [{ name: "menu", icon: "mdi:arrow-left" }, { name: "custom_down", tap_action: { service: "media_player.volume_down" } },
+    { name: "custom_mute", tap_action: { service: "media_player.volume_mute" } }, { name: "custom_up", tap_action: { service: "media_player.volume_up" } }] };
+eq(T.rmFromTemplate(atv).rows[0], ["back", "power", "top_menu", "home"], "Apple TV: its Menu is Back, and Top menu stays");
+eq(T.rmCall({ kind: "appletv", remote: "remote.atv" }, "top_menu"), ["remote", "send_command", { command: "top_menu" }, { entity_id: "remote.atv" }], "Top menu sends top_menu");
+const xbox = { rows: [["xbox_back", "xbox_home", "xbox_menu"], ["xbox_circle"], [null, "xbox_y", null], ["xbox_x", null, "xbox_b"], [null, "xbox_a", null],
+  ["custom_volumedown", "custom_volumeup"]],
+  custom_actions: [{ name: "xbox_circle", type: "circlepad", tap_action: { data: { command: "A" } } },
+    { name: "xbox_home", icon: "mdi:microsoft-xbox", tap_action: { data: { command: "Xbox" } } },
+    { name: "xbox_y", icon: "mdi:alpha-y-circle-outline", tap_action: { data: { command: "Y" } } },
+    { name: "custom_volumedown", tap_action: { perform_action: "media_player.volume_down" } },
+    { name: "custom_volumeup", tap_action: { perform_action: "media_player.volume_up" } }] };
+eq(T.rmFromTemplate(xbox).rows.slice(2, 5), [["_", "xy", "_"], ["xx", "_", "xb"], ["_", "xa", "_"]], "Xbox: the A/B/X/Y diamond");
+const xt = T.rmTarget({ remote: "remote.hub", device: "Microsoft Game Console" }, { entities: { "remote.hub": { platform: "harmony" } } }, {}, xbox);
+eq([xt.cmds.home, xt.cmds.xy], ["Xbox", "Y"], "its Harmony commands come along");
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);
