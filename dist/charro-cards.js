@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.195.0";
+const VERSION = "5.196.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6549,6 +6549,364 @@ def("charro-zone-source", CharroZoneSource);
  * `use` names a template in _remotes.json, so the buttons live in one place
  * however many screens can show that box.
  */
+/* ======================================================= CHARRO REMOTE == */
+/*
+ * Our own remote, in place of universal-remote-card for a room that asks
+ * (video.remote_style: "charro"). One layout for every device: the buttons
+ * a device can't do are left out, so the same rows suit an LG, a SuperBox,
+ * a Dish through Harmony, an Xbox and an Apple TV. Plain buttons: nothing is
+ * rebuilt when one is pressed, so a phone never jumps.
+ *
+ * A layout is rows of button ids, plus four blocks: "pad" (the D-pad, or a
+ * swipe pad - switchable, remembered per browser), "vol" and "ch" (rockers),
+ * and "nums" (the number pad, folded until opened). Custom buttons carry
+ * their own action.
+ */
+const RM_BTN = {
+  power: ["mdi:power", "Power"], input: ["mdi:import", "Input"], home: ["mdi:home", "Home"],
+  menu: ["mdi:menu", "Menu"], back: ["mdi:arrow-left", "Back"], info: ["mdi:information-outline", "Info"],
+  guide: ["mdi:television-guide", "Guide"], exit: ["mdi:exit-to-app", "Exit"], dvr: ["mdi:record-rec", "DVR"],
+  up: ["mdi:chevron-up", "Up"], down: ["mdi:chevron-down", "Down"], left: ["mdi:chevron-left", "Left"],
+  right: ["mdi:chevron-right", "Right"], ok: ["mdi:circle-medium", "OK"],
+  play_pause: ["mdi:play-pause", "Play / pause"], rewind: ["mdi:rewind", "Rewind"],
+  ff: ["mdi:fast-forward", "Fast forward"], skip_back: ["mdi:skip-backward", "Skip back"],
+  skip_fwd: ["mdi:skip-forward", "Skip forward"],
+  vol_up: ["mdi:volume-plus", "Volume up"], vol_down: ["mdi:volume-minus", "Volume down"],
+  mute: ["mdi:volume-mute", "Mute"], ch_up: ["mdi:chevron-up", "Channel up"], ch_down: ["mdi:chevron-down", "Channel down"],
+};
+for (let i = 0; i <= 9; i++) RM_BTN["n" + i] = [`mdi:numeric-${i}`, String(i)];
+const RM_BLOCKS = { pad: "D-pad / swipe", vol: "Volume", ch: "Channel", nums: "Number pad" };
+const RM_LAYOUT = [
+  ["power", "input", "home", "menu"],
+  ["pad"],
+  ["back", "info", "guide", "dvr"],
+  ["skip_back", "rewind", "play_pause", "ff", "skip_fwd"],
+  ["vol", "ch"],
+  ["nums"],
+];
+
+/* What each kind of device takes, button by button. */
+const RM_DRIVERS = {
+  webos: {
+    label: "LG webOS",
+    btn: { up: "UP", down: "DOWN", left: "LEFT", right: "RIGHT", ok: "ENTER", back: "BACK", home: "HOME",
+      menu: "MENU", info: "INFO", guide: "GUIDE", exit: "EXIT", ch_up: "CHANNELUP", ch_down: "CHANNELDOWN",
+      rewind: "REWIND", ff: "FASTFORWARD", n0: "0", n1: "1", n2: "2", n3: "3", n4: "4", n5: "5", n6: "6",
+      n7: "7", n8: "8", n9: "9" },
+    svc: { play_pause: "media_play_pause", power: "toggle" },
+    call(t, id) {
+      if (this.svc[id]) return ["media_player", this.svc[id], {}, { entity_id: t.player }];
+      if (this.btn[id]) return ["webostv", "button", { entity_id: t.player, button: this.btn[id] }, {}];
+      return null;
+    },
+  },
+  androidtv: {
+    label: "Android TV",
+    btn: { up: "DPAD_UP", down: "DPAD_DOWN", left: "DPAD_LEFT", right: "DPAD_RIGHT", ok: "DPAD_CENTER",
+      back: "BACK", home: "HOME", menu: "MENU", info: "INFO", guide: "GUIDE", ch_up: "CHANNEL_UP",
+      ch_down: "CHANNEL_DOWN", play_pause: "MEDIA_PLAY_PAUSE", rewind: "MEDIA_REWIND", ff: "MEDIA_FAST_FORWARD",
+      skip_back: "MEDIA_PREVIOUS", skip_fwd: "MEDIA_NEXT", power: "POWER", input: "TV_INPUT",
+      n0: "KEYCODE_0", n1: "KEYCODE_1", n2: "KEYCODE_2", n3: "KEYCODE_3", n4: "KEYCODE_4", n5: "KEYCODE_5",
+      n6: "KEYCODE_6", n7: "KEYCODE_7", n8: "KEYCODE_8", n9: "KEYCODE_9" },
+    call(t, id) {
+      return this.btn[id] ? ["remote", "send_command", { command: this.btn[id] }, { entity_id: t.remote }] : null;
+    },
+  },
+  harmony: {
+    label: "Harmony",
+    btn: { up: "DirectionUp", down: "DirectionDown", left: "DirectionLeft", right: "DirectionRight", ok: "Select",
+      back: "Back", home: "Home", menu: "Menu", info: "Info", guide: "Guide", exit: "Exit", dvr: "DVR",
+      ch_up: "ChannelUp", ch_down: "ChannelDown", play_pause: "Pause", rewind: "Rewind", ff: "FastForward",
+      skip_back: "SkipBack", skip_fwd: "SkipForward", power: "PowerToggle",
+      n0: "0", n1: "1", n2: "2", n3: "3", n4: "4", n5: "5", n6: "6", n7: "7", n8: "8", n9: "9" },
+    call(t, id) {
+      const c = (t.cmds && t.cmds[id]) || this.btn[id];
+      return c && t.device ? ["remote", "send_command",
+        { device: t.device, command: c, num_repeats: 1, delay_secs: 0.4, hold_secs: 0 }, { entity_id: t.remote }] : null;
+    },
+  },
+  xbox: {
+    label: "Xbox",
+    btn: { up: "Up", down: "Down", left: "Left", right: "Right", ok: "A", back: "B", home: "Nexus",
+      menu: "Menu", info: "View" },
+    call(t, id) {
+      return this.btn[id] ? ["remote", "send_command", { command: this.btn[id] }, { entity_id: t.remote }] : null;
+    },
+  },
+  appletv: {
+    label: "Apple TV",
+    btn: { up: "up", down: "down", left: "left", right: "right", ok: "select", back: "menu", home: "home",
+      play_pause: "play_pause", skip_back: "skip_backward", skip_fwd: "skip_forward" },
+    call(t, id) {
+      if (id === "power") return ["remote", "toggle", {}, { entity_id: t.remote }];
+      return this.btn[id] ? ["remote", "send_command", { command: this.btn[id] }, { entity_id: t.remote }] : null;
+    },
+  },
+};
+const RM_VOL = { vol_up: "volume_up", vol_down: "volume_down" };
+
+/* An old universal-remote template's own Harmony commands, by our ids, so a
+ * Dish whose Back is "cancel" and Home is "Menu" keeps them. */
+function rmHarmonyCmds(tpl) {
+  const out = {};
+  const words = [["ok", /select|circle|ok\b/], ["back", /back|cancel|return/], ["home", /home/], ["menu", /menu/],
+    ["info", /info/], ["guide", /guide/], ["dvr", /dvr/], ["exit", /exit/], ["rewind", /rewind/],
+    ["ff", /fastforward|fast_forward|ff\b/], ["skip_back", /skipback|skip_back|replay/],
+    ["skip_fwd", /skipforward|skip_forward/], ["play_pause", /pause|play/], ["ch_up", /channelup|chup/],
+    ["ch_down", /channeldown|chdown/], ["power", /power/]];
+  for (const a of (tpl && tpl.custom_actions) || []) {
+    const ta = a && a.tap_action;
+    const cmd = ta && ta.data && ta.data.command;
+    if (a && a.type === "circlepad") {
+      if (cmd) out.ok = cmd;
+      for (const [k, id] of [["up", "up"], ["down", "down"], ["left", "left"], ["right", "right"]]) {
+        const c = a[k] && a[k].tap_action && a[k].tap_action.data && a[k].tap_action.data.command;
+        if (c) out[id] = c;
+      }
+      continue;
+    }
+    if (!cmd || !a.name || /recall/.test(a.name)) continue;
+    const n = String(a.name).toLowerCase().replace(/^[a-z]+_/, "");
+    if (/^\d$/.test(n)) { out["n" + n] = cmd; continue; }
+    const hit = words.find(([, re]) => re.test(n));
+    if (hit && !(hit[0] in out)) out[hit[0]] = cmd;
+  }
+  return out;
+}
+
+/* Which driver a source's buttons go through, and at what. */
+function rmTarget(spec, hass, d, tpl, useNet, net) {
+  const ents = (hass && hass.entities) || {};
+  const plat = (id) => (ents[id] || {}).platform || "";
+  const s = spec || {};
+  if (useNet && net) return { kind: "xbox", remote: net };
+  const hub = s.hub || (s.remote && plat(s.remote) === "harmony" ? s.remote : "");
+  if (hub && s.device) return { kind: "harmony", remote: hub, device: s.device, cmds: rmHarmonyCmds(tpl) };
+  if (s.remote && plat(s.remote) === "androidtv_remote") return { kind: "androidtv", remote: s.remote };
+  if (s.remote && plat(s.remote) === "apple_tv") return { kind: "appletv", remote: s.remote };
+  if (s.remote && plat(s.remote) === "xbox") return { kind: "xbox", remote: s.remote };
+  const mp = s.media_player || screenTv(d);
+  if (mp && plat(mp) === "webostv") return { kind: "webos", player: mp };
+  if (s.remote && plat(s.remote) === "harmony" && s.device) return { kind: "harmony", remote: s.remote, device: s.device, cmds: rmHarmonyCmds(tpl) };
+  return null;
+}
+
+/* The call a button makes, or null when this device can't do it. */
+function rmCall(t, id, vol, custom) {
+  if (custom && custom[id] && custom[id].action) {
+    const a = custom[id].action;
+    const [dom, svc] = String(a.perform_action || "").split(".");
+    return dom && svc ? [dom, svc, a.data || {}, a.target || {}] : null;
+  }
+  if (RM_VOL[id] && vol) return ["media_player", RM_VOL[id], {}, { entity_id: vol }];
+  if (id === "mute" && vol) return ["media_player", "volume_mute", { is_volume_muted: true, _toggle: true }, { entity_id: vol }];
+  const drv = t && RM_DRIVERS[t.kind];
+  return drv ? drv.call(t, id) : null;
+}
+
+/* The layout for a driver: the house's own, else the built-in one. */
+function rmLayout(kind, house) {
+  const own = house && house.remote_layouts && house.remote_layouts[kind];
+  return own && Array.isArray(own.rows) && own.rows.length ? own : { rows: RM_LAYOUT, custom: {} };
+}
+
+function rmNavMode(set) {
+  const k = "charro-remote-nav";
+  try {
+    if (set !== undefined) { if (set) localStorage.setItem(k, set); else localStorage.removeItem(k); }
+    return localStorage.getItem(k) || "pad";
+  } catch (e) { return "pad"; }
+}
+
+const RM_CSS = `
+.crm{ display:flex; flex-direction:column; gap:10px; padding:4px 0 8px; user-select:none; -webkit-user-select:none; }
+.crm .row{ display:flex; gap:8px; justify-content:center; }
+.crm button{ font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
+.crm .k{ flex:1 1 0; max-width:76px; height:46px; border-radius:14px; display:grid; place-items:center;
+  border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.10); }
+.crm .k:active, .crm .k.on{ background:rgba(127,127,127,.28); }
+.crm .k ha-icon{ --mdc-icon-size:24px; }
+.crm .k .t{ font-size:13px; font-weight:700; }
+.crm .padw{ position:relative; display:flex; justify-content:center; }
+.crm .dpad{ position:relative; width:min(240px, 70vw); aspect-ratio:1; border-radius:50%;
+  border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.08); }
+.crm .dpad .d{ position:absolute; display:grid; place-items:center; border:none; background:none; width:34%; height:34%; border-radius:50%; }
+.crm .dpad .d:active{ background:rgba(127,127,127,.22); }
+.crm .dpad .d ha-icon{ --mdc-icon-size:34px; }
+.crm .dpad .u{ top:2%; left:33%; } .crm .dpad .dn{ bottom:2%; left:33%; }
+.crm .dpad .l{ left:2%; top:33%; } .crm .dpad .r{ right:2%; top:33%; }
+.crm .dpad .ok{ top:31%; left:31%; width:38%; height:38%; background:rgba(127,127,127,.16);
+  border:1px solid var(--divider-color, rgba(255,255,255,.12)); font-weight:800; font-size:16px; }
+.crm .swipe{ width:min(260px, 76vw); aspect-ratio:1.15; border-radius:22px; touch-action:none;
+  border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.08);
+  display:grid; place-items:center; color:var(--secondary-text-color); font-size:13px; }
+.crm .swipe.hit{ background:rgba(127,127,127,.2); }
+.crm .navsw{ position:absolute; right:0; top:0; width:38px; height:38px; border-radius:12px; display:grid; place-items:center;
+  border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.08); }
+.crm .navsw ha-icon{ --mdc-icon-size:20px; color:var(--secondary-text-color); }
+.crm .rock{ display:flex; flex-direction:column; align-items:center; gap:4px; flex:0 0 auto; }
+.crm .rock .k{ width:64px; max-width:none; height:42px; }
+.crm .rock .cap{ font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--secondary-text-color); }
+.crm .rocks{ display:flex; justify-content:space-around; gap:16px; }
+.crm .numsh{ border:none; background:none; color:var(--secondary-text-color); font-size:13px; display:flex;
+  align-items:center; gap:4px; margin:0 auto; }
+.crm .nums{ display:grid; grid-template-columns:repeat(3, 64px); gap:8px; justify-content:center; }
+.crm .nums .k{ max-width:none; }
+`;
+
+/* The remote, as DOM. ctx: { hass, target, vol, layout, noVol, title }.
+ * Presses call straight through; nothing redraws. */
+function charroRemoteDom(ctx) {
+  const { target, vol } = ctx;
+  const H = () => (ctx.getHass ? ctx.getHass() : ctx.hass);
+  const lay = ctx.layout || { rows: RM_LAYOUT, custom: {} };
+  const custom = lay.custom || {};
+  const el = (tag, cls, txt) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (txt != null) n.textContent = txt;
+    return n;
+  };
+  const icon = (x) => { const i = document.createElement("ha-icon"); i.setAttribute("icon", x); return i; };
+  const can = (id) => !!rmCall(target, id, ctx.noVol ? "" : vol, custom);
+  const send = (id) => {
+    const c = rmCall(target, id, ctx.noVol ? "" : vol, custom);
+    if (!c) return;
+    let [dom, svc, data, tgt] = c;
+    if (data && data._toggle) {
+      const st = H().states[tgt.entity_id];
+      data = { is_volume_muted: !(st && st.attributes && st.attributes.is_volume_muted) };
+    }
+    try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) { /* no haptics */ }
+    Promise.resolve(H().callService(dom, svc, data || {}, tgt || {}))
+      .catch((err) => console.error("charro-remote", id, err));
+  };
+  /* Arrows repeat while held - scrolling a guide one press at a time is
+   * the worst thing about a phone remote. */
+  const press = (b, id, repeat) => {
+    let t1 = null, t2 = null;
+    const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = t2 = null; b.classList.remove("on"); };
+    b.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      b.classList.add("on");
+      send(id);
+      if (repeat) t1 = setTimeout(() => { t2 = setInterval(() => send(id), 220); }, 450);
+    });
+    for (const e of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(e, stop);
+  };
+  const key = (id) => {
+    const c = custom[id];
+    const [ic, label] = c ? [c.icon || "", c.label || id] : (RM_BTN[id] || ["", id]);
+    const b = el("button", "k");
+    if (ic) b.appendChild(icon(ic)); else b.appendChild(el("span", "t", label));
+    b.title = label; b.dataset.tip = label;
+    press(b, id, false);
+    return b;
+  };
+  const root = el("div", "crm");
+  for (const row of lay.rows || []) {
+    if (row.length === 1 && row[0] === "pad") {
+      if (!["up", "down", "left", "right", "ok"].some(can)) continue;
+      const w = el("div", "padw");
+      const mode = rmNavMode();
+      if (mode === "swipe") {
+        const sp = el("div", "swipe", "Swipe to move · tap to select");
+        let x0 = 0, y0 = 0, moved = false, ax = 0, ay = 0;
+        sp.addEventListener("pointerdown", (ev) => {
+          ev.preventDefault();
+          try { sp.setPointerCapture(ev.pointerId); } catch (e) { /* fine */ }
+          x0 = ax = ev.clientX; y0 = ay = ev.clientY; moved = false; sp.classList.add("hit");
+        });
+        sp.addEventListener("pointermove", (ev) => {
+          if (!sp.classList.contains("hit")) return;
+          const dx = ev.clientX - ax, dy = ev.clientY - ay;
+          const STEP = 38;
+          if (Math.abs(dx) >= STEP || Math.abs(dy) >= STEP) {
+            moved = true;
+            if (Math.abs(dx) > Math.abs(dy)) send(dx > 0 ? "right" : "left");
+            else send(dy > 0 ? "down" : "up");
+            ax = ev.clientX; ay = ev.clientY;
+          }
+        });
+        const end = (ev) => {
+          if (!sp.classList.contains("hit")) return;
+          sp.classList.remove("hit");
+          if (!moved && Math.abs(ev.clientX - x0) < 10 && Math.abs(ev.clientY - y0) < 10) send("ok");
+        };
+        sp.addEventListener("pointerup", end);
+        sp.addEventListener("pointercancel", () => sp.classList.remove("hit"));
+        w.appendChild(sp);
+      } else {
+        const pad = el("div", "dpad");
+        for (const [id, cls, ic] of [["up", "u", "mdi:chevron-up"], ["down", "dn", "mdi:chevron-down"],
+          ["left", "l", "mdi:chevron-left"], ["right", "r", "mdi:chevron-right"]]) {
+          const b = el("button", "d " + cls);
+          b.appendChild(icon(ic)); b.title = RM_BTN[id][1];
+          press(b, id, true);
+          pad.appendChild(b);
+        }
+        const ok = el("button", "d ok", "OK");
+        press(ok, "ok", false);
+        pad.appendChild(ok);
+        w.appendChild(pad);
+      }
+      const sw = el("button", "navsw");
+      sw.appendChild(icon(mode === "swipe" ? "mdi:gamepad-round-outline" : "mdi:gesture-swipe"));
+      sw.title = mode === "swipe" ? "Use the D-pad" : "Use the swipe pad";
+      sw.addEventListener("click", () => {
+        rmNavMode(mode === "swipe" ? "" : "swipe");
+        const fresh = charroRemoteDom(ctx);
+        root.replaceWith(fresh);
+      });
+      w.appendChild(sw);
+      root.appendChild(w);
+      continue;
+    }
+    if (row.length === 1 && row[0] === "nums") {
+      if (!can("n1")) continue;
+      const open = !!ctx.numsOpen;
+      const h = el("button", "numsh");
+      h.append(icon(open ? "mdi:chevron-up" : "mdi:dialpad"), el("span", "", open ? "Hide numbers" : "Numbers"));
+      const g = el("div", "nums");
+      for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9, null, 0, null]) {
+        if (n === null) { g.appendChild(el("span")); continue; }
+        g.appendChild(key("n" + n));
+      }
+      g.hidden = !open;
+      h.addEventListener("click", () => {
+        ctx.numsOpen = !ctx.numsOpen;
+        g.hidden = !ctx.numsOpen;
+        h.textContent = "";
+        h.append(icon(ctx.numsOpen ? "mdi:chevron-up" : "mdi:dialpad"),
+          el("span", "", ctx.numsOpen ? "Hide numbers" : "Numbers"));
+      });
+      root.append(h, g);
+      continue;
+    }
+    if (row.some((x) => x === "vol" || x === "ch")) {
+      const r = el("div", "rocks");
+      for (const x of row) {
+        if (x === "vol" && !ctx.noVol && can("vol_up")) {
+          const k = el("div", "rock");
+          k.append(key("vol_up"), el("span", "cap", "Vol"), key("vol_down"));
+          r.appendChild(k);
+          if (can("mute")) { const m = el("div", "rock"); m.append(el("span", "cap", ""), key("mute")); r.appendChild(m); }
+        } else if (x === "ch" && can("ch_up")) {
+          const k = el("div", "rock");
+          k.append(key("ch_up"), el("span", "cap", "Ch"), key("ch_down"));
+          r.appendChild(k);
+        } else if (x !== "vol" && x !== "ch" && can(x)) r.appendChild(key(x));
+      }
+      if (r.children.length) root.appendChild(r);
+      continue;
+    }
+    const r = el("div", "row");
+    for (const id of row) if (can(id)) r.appendChild(key(id));
+    if (r.children.length) root.appendChild(r);
+  }
+  return root;
+}
+
 const VIDEO_CSS = `
 .vvol{ display:flex; align-items:center; gap:8px; margin:0 0 10px;
   padding:6px 10px; border-radius:999px; background:rgba(127,127,127,.12); }
@@ -6865,7 +7223,7 @@ class CharroVideoCard extends HTMLElement {
      * card behind this one to supply a surface. */
     this.toggleAttribute("on-photo", !!config.on_photo);
     this.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${VIDEO_CSS}</style><div class="vwrap"></div>`;
+    this.shadowRoot.innerHTML = `<style>${VIDEO_CSS}${RM_CSS}</style><div class="vwrap"></div>`;
     this._wrap = this.shadowRoot.querySelector(".vwrap");
   }
 
@@ -7986,6 +8344,20 @@ class CharroVideoCard extends HTMLElement {
       b.addEventListener("click", () => { remoteMode(modeKey, useNet ? "" : "net"); this._render(); });
       sw.appendChild(b);
       this._out.appendChild(sw);
+    }
+    /* The Charro remote, for a room that has switched to it. A source it
+     * can't place a driver for falls through to the old card. */
+    if (this._v.remote_style === "charro") {
+      const t = rmTarget(spec, h, d, this._templates[spec.use], useNet, net);
+      if (t) {
+        const house = await (this._houseP || (this._houseP = Promise.resolve(loadHouse(h)).catch(() => ({}))));
+        if (this._focusName() !== focus) return;
+        const vol = volumeFor(d, spec);
+        this._out.appendChild(charroRemoteDom({ getHass: () => this._hass, target: t,
+          vol: String(vol || "").startsWith("media_player.") ? vol : "",
+          layout: rmLayout(t.kind, house), noVol: !!bar }));
+        return;
+      }
     }
     const tpl = useNet ? (this._templates.xbox_net || XBOX_NET_TEMPLATE) : this._templates[spec.use];
     if (!tpl) {
@@ -16582,6 +16954,10 @@ class CharroRoomsEditor extends HTMLElement {
       }
     }
 
+    more.appendChild(this._fields(changed).sel("Remote", v.remote_style || "",
+      [["", "Classic (universal remote card)"], ["charro", "Charro remote (D-pad or swipe)"]],
+      (x) => { if (x) v.remote_style = x; else delete v.remote_style; },
+      "The Charro remote is built for phones: a D-pad or a swipe pad, volume to the receiver, numbers folded away."));
     more.appendChild(this._fields(changed).sel("Show the sources and remotes when",
       v.on_from || "", [["", "the screen is on"], ["receiver", "the receiver is on"],
                         ["either", "either is on"]],

@@ -1802,3 +1802,7 @@ When the receiver is on a music input - AirPlay shows as **NET** on a Denon, plu
 ### TV app sources
 
 A source can **open an app on the TV** (Media & remotes → the source → *Opens an app on the TV*). Picking it sets the receiver's input as usual (TV Audio, filled in for you), turns the TV on if it isn't, and opens the app. Several sources can share TV Audio - the TV's own apps and YouTube TV, say - and the TV's current app decides which one is lit.
+
+### The Charro remote
+
+**Media & remotes → More settings → Remote: Charro remote.** One remote for every device, built for a phone: power, input, home and menu; a big **D-pad** or a **swipe pad** (the button at its corner switches, remembered per phone); back, info, guide; playback; **volume** (to the receiver when there is one) and **channel** rockers; the **number pad** folded until you open it. Buttons a device can't do aren't drawn. It talks to an LG (webOS), Android TV boxes (SuperBox), anything on a Harmony hub (Dish - keeping the commands its old template used), an Xbox (Harmony, or the network when switched) and an Apple TV. Nothing redraws when you press a button.
