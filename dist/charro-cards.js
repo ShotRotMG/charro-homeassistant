@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.178.0";
+const VERSION = "5.179.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6583,6 +6583,19 @@ const RX_INPUT_GUESS = [
   [/^(bt|bluetooth)/i, /bluetooth|^bt/i],
   [/^aux/i, /aux/i], [/^cd/i, /^cd/i], [/^phono/i, /phono/i], [/^tuner|^fm|^am/i, /tuner/i],
 ];
+/* One Receiver field for the room. It is also where the live source is
+ * read from, unless that was pointed somewhere else on purpose (a matrix
+ * select), and the receiver remote's override is dropped once it agrees. */
+function receiverSet(r, id) {
+  const old = r.receiver_entity || "";
+  if (id) r.receiver_entity = id; else delete r.receiver_entity;
+  const v = r.video;
+  if (!v) return;
+  if (id && (!v.source_from || v.source_from === old)) v.source_from = id;
+  if (!id && v.source_from === old) delete v.source_from;
+  if (v.receiver && (v.receiver === id || v.receiver === old)) delete v.receiver;
+}
+
 function rxGuessInput(name, list) {
   const n = String(name || "").trim();
   if (!n || !Array.isArray(list)) return "";
@@ -11543,6 +11556,9 @@ const LB_CSS = `
 .vfield{ display:flex; flex-direction:column; gap:2px; }
 .vfield > span{ font-size:11.5px; color:var(--secondary-text-color); }
 .vdet{ margin-top:2px; }
+.vfold{ margin-top:8px; border-top:1px solid var(--divider-color); padding-top:6px; }
+.vfold > summary{ font-weight:600; }
+.vfoldbody{ display:flex; flex-direction:column; gap:6px; padding:6px 0 2px 12px; }
 .vdet > summary{
   cursor:pointer; font-size:11.5px; color:var(--secondary-text-color);
   padding:5px 0; list-style:none; user-select:none;
@@ -15758,14 +15774,53 @@ class CharroRoomsEditor extends HTMLElement {
    * screen it actually is over here. Every other group that had a panel was
    * folded into it long ago; this one was missed, and the 4.84 merge of the
    * two render blocks is what made it obvious. */
-  _avFields(box) {
+  /* A fold inside the Media & remotes panel. It remembers being open, since
+   * every change redraws the panel. `badge` marks one with something set. */
+  _vFold(id, title, open, badge) {
+    this._folds = this._folds || {};
+    const wrap = document.createElement("details");
+    wrap.className = "vdet vfold";
+    wrap.open = id in this._folds ? this._folds[id] : !!open;
+    wrap.addEventListener("toggle", () => { this._folds[id] = wrap.open; });
+    const sum = document.createElement("summary");
+    sum.textContent = title + (badge ? " \u2022" : "");
+    const body = document.createElement("div");
+    body.className = "vfoldbody";
+    wrap.append(sum, body);
+    return { wrap, body };
+  }
+
+  /* With screens set up, the receiver is the one device asked for here;
+   * the TV and projector come from the screens, so they move to More. */
+  _avFields(box, more) {
     const r = this._room;
     const { ent } = this._fields(() => {
       this._renderUnknowns();
       this._renderRail();      // a fixed id should clear the badge at once
+      if (more) this._renderVideo();
       this._renderPreview();
     });
     const set = (k) => (s) => { if (s) r[k] = s; else delete r[k]; };
+    if (more) {
+      const cap0 = document.createElement("div");
+      cap0.className = "vcap";
+      cap0.textContent = "Receiver";
+      box.appendChild(cap0);
+      const v = r.video;
+      const rx = ent("Receiver", r.receiver_entity, ["media_player"], (s) => {
+        receiverSet(r, s);
+      }, "media_player.receiver");
+      rx.title = ROOM_HELPERS.receiver_entity || "";
+      box.appendChild(rx);
+      for (const [k, domains] of [["tv_entity", ["media_player"]],
+                                  ["projector_entity", ["switch", "media_player", "light"]]]) {
+        const f = ent(ROOM_LABELS[k], r[k], domains, set(k));
+        f.title = ROOM_HELPERS[k] || "";
+        more.appendChild(f);
+      }
+      void v;
+      return;
+    }
     const help = (el, k) => {
       const t = ROOM_HELPERS[k];
       if (!t) return el;
@@ -15818,7 +15873,7 @@ class CharroRoomsEditor extends HTMLElement {
      * reorder, hide, rename - threw a ReferenceError and did nothing. */
     const changed = () => { this._renderVideo(); this._renderPreview(); };
 
-    this._avFields(box);
+    if (!v) this._avFields(box);
 
     if (!v) {
       const b = document.createElement("button");
@@ -15835,10 +15890,12 @@ class CharroRoomsEditor extends HTMLElement {
 
     const { text: field, ent, icon: iconField } = this._fields(changed);
 
-    const vsw = document.createElement("div");
-    vsw.className = "vcap";
-    vsw.textContent = "Video switching";
-    box.appendChild(vsw);
+    /* The order a person thinks in: the receiver and what it does, then
+     * the screens, then the sources. Anything that only matters for an
+     * unusual room is under More settings at the bottom. */
+    const moreF = this._vFold("video:more", "More settings");
+    const more = moreF.body;
+    this._avFields(box, more);
 
     const sfField = ent("Current source comes from", v.source_from,
       ["media_player", "select", "input_select"],
@@ -15848,7 +15905,7 @@ class CharroRoomsEditor extends HTMLElement {
       "actually knows which source is live. Set it and the card reads the " +
       "live source from there and draws its own buttons, so the room needs " +
       "no input_select helper and no automation per source.";
-    box.appendChild(sfField);
+    more.appendChild(sfField);
 
     /* Only for a room that picks through a helper. Set "Current source
      * comes from" instead and the receiver is read AND set, which is the
@@ -15866,7 +15923,7 @@ class CharroRoomsEditor extends HTMLElement {
       + "name the receiver here and the card shows what it reports instead - "
       + "even when the gear was turned on by a remote. Then say, on each "
       + "source below, which of its inputs that source is.";
-    box.appendChild(lfField);
+    more.appendChild(lfField);
 
     /* Somewhere to park the whole switcher without throwing it away: a room
      * whose other sources aren't wired up yet wants a TV button and a
@@ -15888,7 +15945,7 @@ class CharroRoomsEditor extends HTMLElement {
       this._renderVideo(); this._renderPreview();
     });
     basic.append(basicTxt, basicBox);
-    box.appendChild(basic);
+    more.appendChild(basic);
 
     /* Kept in step by the integration, server side, so it holds however
      * the gear is switched - Harmony, the receiver's own remote, a keypad,
@@ -15899,7 +15956,7 @@ class CharroRoomsEditor extends HTMLElement {
       + "and when either goes off, so does the other. Done by the Charro "
       + "integration on the server, so it holds whatever switched them.";
     const keepTxt = document.createElement("span");
-    keepTxt.textContent = "Keep the receiver on and off with the screen";
+    keepTxt.textContent = "Receiver turns on and off with the screen";
     const keepBox = document.createElement("input");
     keepBox.type = "checkbox";
     keepBox.checked = !!v.keep_together;
@@ -15919,7 +15976,7 @@ class CharroRoomsEditor extends HTMLElement {
       + "too (the Xbox if it was on GAME) using that source's own Turn on action, or PowerOn "
       + "through its Harmony hub. Something already on is left alone.";
     const slTxt = document.createElement("span");
-    slTxt.textContent = "Turning the screen on starts what was last on";
+    slTxt.textContent = "Screen on starts the last source";
     const slBox = document.createElement("input");
     slBox.type = "checkbox";
     slBox.checked = !!v.start_last;
@@ -15939,7 +15996,7 @@ class CharroRoomsEditor extends HTMLElement {
       + "setup menu (arrows, Enter, Back). A Denon or Marantz does the menu over the network; "
       + "any other receiver needs a Harmony hub that has it.";
     const rrTxt = document.createElement("span");
-    rrTxt.textContent = "Receiver remote under the source remote";
+    rrTxt.textContent = "Receiver remote (inputs, modes, menu)";
     const rrBox = document.createElement("input");
     rrBox.type = "checkbox";
     rrBox.checked = !!v.receiver_remote;
@@ -15955,15 +16012,18 @@ class CharroRoomsEditor extends HTMLElement {
      * saved until the room is. */
     {
       const cur = v.receiver || v.source_from || (this._room && this._room.receiver_entity) || "";
+      const swapF = this._vFold("video:swap", "Swap the receiver");
+      const swapBox = swapF.body;
+      if (cur) box.appendChild(swapF.wrap);
       const fk2 = this._fields(() => { this._renderVideo(); });
       const sw = this._rxSwap || (this._rxSwap = { to: "", map: {} });
       const cap = document.createElement("div");
       cap.className = "vhelp";
       cap.textContent = cur ? `Receiver now: ${entLabel(cur, this._hass)}. To change it, pick the new one:`
                             : "This room has no receiver to swap.";
-      box.appendChild(cap);
+      swapBox.appendChild(cap);
       if (cur) {
-        box.appendChild(fk2.ent("Swap the receiver for", sw.to, ["media_player"], (x) => {
+        swapBox.appendChild(fk2.ent("Swap the receiver for", sw.to, ["media_player"], (x) => {
           sw.to = x || ""; sw.map = {};
         }, "media_player.new_receiver"));
         const nst = sw.to && this._hass && this._hass.states[sw.to];
@@ -15976,7 +16036,7 @@ class CharroRoomsEditor extends HTMLElement {
               if (spec && spec[k] && inputs.indexOf(spec[k]) < 0) inputs.push(spec[k]);
           for (const inp of inputs) {
             if (!(inp in sw.map)) sw.map[inp] = rxGuessInput(inp, list);
-            box.appendChild(fk2.sel(`${inp} is now`, sw.map[inp] || "",
+            swapBox.appendChild(fk2.sel(`${inp} is now`, sw.map[inp] || "",
               [["", "\u2014 keep the name \u2014"]].concat(list.map((x) => [x, x])),
               (x) => { sw.map[inp] = x || ""; }));
           }
@@ -15988,7 +16048,7 @@ class CharroRoomsEditor extends HTMLElement {
             this._say(`Swapped ${n} place${n === 1 ? "" : "s"} to the new receiver. Save the room to keep it.`, "ok");
             this._renderVideo(); this._renderPreview();
           });
-          box.appendChild(go);
+          swapBox.appendChild(go);
         }
       }
     }
@@ -15996,7 +16056,7 @@ class CharroRoomsEditor extends HTMLElement {
       const rxe = v.receiver || v.source_from || (this._room && this._room.receiver_entity) || "";
       const plat = (((this._hass && this._hass.entities) || {})[rxe] || {}).platform || "";
       const fk = this._fields(() => { this._renderVideo(); this._renderPreview(); });
-      box.appendChild(fk.ent("The receiver", v.receiver, ["media_player"],
+      more.appendChild(fk.ent("Receiver remote talks to", v.receiver, ["media_player"],
         (x) => { if (x) v.receiver = x; else delete v.receiver; },
         rxe ? `blank: ${rxe}` : "media_player.receiver"));
       if (plat === "denonavr") {
@@ -16022,7 +16082,7 @@ class CharroRoomsEditor extends HTMLElement {
     const vb = document.createElement("label");
     vb.className = "vfield";
     const vbTxt = document.createElement("span");
-    vbTxt.textContent = "Volume bar above the remote (replaces its volume buttons)";
+    vbTxt.textContent = "Volume bar above the remote";
     const vbBox = document.createElement("input");
     vbBox.type = "checkbox";
     vbBox.checked = v.volume_bar === true;
@@ -16058,7 +16118,7 @@ class CharroRoomsEditor extends HTMLElement {
       }
     }
 
-    box.appendChild(this._fields(changed).sel("Show the sources and remotes when",
+    more.appendChild(this._fields(changed).sel("Show the sources and remotes when",
       v.on_from || "", [["", "the screen is on"], ["receiver", "the receiver is on"],
                         ["either", "either is on"]],
       (x) => { if (x) v.on_from = x; else delete v.on_from; },
@@ -16111,9 +16171,12 @@ class CharroRoomsEditor extends HTMLElement {
 
       const row = document.createElement("div");
       row.className = "vrowbox";
+      const fOn = this._vFold(`scr:${i}:on`, "Turning it on", false, d.wake_mac || d.wake_hub ? "set" : "");
+      const fSnd = this._vFold(`scr:${i}:snd`, "Sound", false, d.volume || d.audio_zone ? "set" : "");
+      const fMore = this._vFold(`scr:${i}:more`, "More");
       row.appendChild(field("Name", d.name, (s) => { d.name = s; },
         many ? "must match a picker option" : "TV"));
-      row.appendChild(iconField("Icon", d.icon,
+      fMore.body.appendChild(iconField("Icon", d.icon,
         (s) => { if (s) d.icon = s; else delete d.icon; }));
       const scr = ent("Screen", d.screen, ["media_player", "switch", "remote"],
         (s) => { if (s) d.screen = s; else delete d.screen; },
@@ -16132,7 +16195,7 @@ class CharroRoomsEditor extends HTMLElement {
         "when something else does \u2014 the RTI matrix switching it over " +
         "HDMI-CEC, say. Then this is what the on/off button presses and what " +
         "says whether the screen is on, while Screen above keeps the remote.";
-      row.appendChild(tvf);
+      fMore.body.appendChild(tvf);
       const srcf = ent("Its source select", d.source, ["input_select", "select"],
         (s) => { if (s) d.source = s; else delete d.source; },
         "select.living_room_tv_source");
@@ -16141,7 +16204,7 @@ class CharroRoomsEditor extends HTMLElement {
         "own source select. Leave it blank in a room where one receiver " +
         "answers for every screen and name that receiver under Video " +
         "switching instead.";
-      row.appendChild(srcf);
+      fMore.body.appendChild(srcf);
       const volf = ent("Volume", d.volume,
         ["media_player", "number", "input_number", "button"],
         (s) => { if (s) d.volume = s; else delete d.volume; },
@@ -16158,7 +16221,7 @@ class CharroRoomsEditor extends HTMLElement {
         if (fv0) this._borrowNote(volf, fv0, "screen");
         else if (fd._volume_room) this._borrowNote(volf, fd._volume_room, "Receiver");
       }
-      row.appendChild(volf);
+      fSnd.body.appendChild(volf);
       const mutef = ent("\u2026 and its mute", d.volume_mute,
         ["switch", "input_boolean"],
         (s) => { if (s) d.volume_mute = s; else delete d.volume_mute; },
@@ -16166,13 +16229,13 @@ class CharroRoomsEditor extends HTMLElement {
       mutef.title = "The switch the mute button toggles. Only needed when " +
         "Volume above is a number, which has no mute of its own \u2014 " +
         "without it the mute button is left out of the remote.";
-      row.appendChild(mutef);
+      fSnd.body.appendChild(mutef);
       const stepf = field("\u2026 how many steps a press moves", d.volume_steps,
         (t) => { const n = Number(t); if (n > 0) d.volume_steps = n;
                  else delete d.volume_steps; }, "1");
       stepf.title = "Counted in the entity\u2019s own step size, so 2 on a " +
         "number that steps by 1 moves the level by 2 a press.";
-      row.appendChild(stepf);
+      fSnd.body.appendChild(stepf);
       const azone = ent("Lends its audio to this zone", d.audio_zone, ["switch"],
         (s) => { if (s) d.audio_zone = s; else delete d.audio_zone; },
         "every zone in the room");
@@ -16180,7 +16243,7 @@ class CharroRoomsEditor extends HTMLElement {
         "room\u2019s zones should be offered it \u2014 the bar, not the " +
         "stage. Leave it blank and every zone in the room is offered it; " +
         "the list below then comes from the first one.";
-      row.appendChild(azone);
+      fSnd.body.appendChild(azone);
 
       /* The amplifier publishes what its inputs are called, so this is a
        * list to pick from rather than a name to retype - and retyping it
@@ -16218,7 +16281,7 @@ class CharroRoomsEditor extends HTMLElement {
       asrc.title = "The input the screen\u2019s own sound arrives on. The " +
         "zone offers it in its source dropdown while this screen is on, " +
         "labelled with the screen\u2019s name.";
-      row.appendChild(asrc);
+      fSnd.body.appendChild(asrc);
 
       /* Only worth asking once an input is named, and off by default: the
        * offer is the safe behaviour and this is the opinionated one. */
@@ -16239,7 +16302,7 @@ class CharroRoomsEditor extends HTMLElement {
           "rather than only offering it. A zone that is already playing is " +
           "left alone \u2014 someone is listening to it \u2014 so this only " +
           "acts on a zone that is off.";
-        row.appendChild(asw);
+        fSnd.body.appendChild(asw);
       }
       /* Wake-on-LAN. Find asks Charro, which looks in the device registry
        * and then for the set's address among the network's trackers. */
@@ -16279,9 +16342,9 @@ class CharroRoomsEditor extends HTMLElement {
           "and for an LG or Samsung by anything that turns it on in Home Assistant. " +
           "The set has to be left listening: LG \u201cTurn on via Wi-Fi\u201d and Quick " +
           "Start+, Samsung \u201cPower On with Mobile\u201d.";
-        row.appendChild(w);
+        fOn.body.appendChild(w);
         if (d.wake_mac) {
-          row.appendChild(field("\u2026 broadcast address (optional)", d.wake_broadcast,
+          fOn.body.appendChild(field("\u2026 broadcast address (optional)", d.wake_broadcast,
             (t3) => { if (t3) d.wake_broadcast = t3.trim(); else delete d.wake_broadcast; },
             "only for a second network card, e.g. 192.168.1.255"));
         }
@@ -16295,7 +16358,7 @@ class CharroRoomsEditor extends HTMLElement {
         "be turned on through its own integration, and wake-on-LAN only " +
         "reaches it if the set was left listening. Infrared through a hub " +
         "does not care. Used by the off tile, and when a source is picked.";
-      row.appendChild(whub);
+      fOn.body.appendChild(whub);
       if (d.wake_hub) {
         const names = hubDevices(this._hass, d.wake_hub);
         if (names.length) {
@@ -16318,9 +16381,9 @@ class CharroRoomsEditor extends HTMLElement {
             changed();
           });
           w.append(t2, dd);
-          row.appendChild(w);
+          fOn.body.appendChild(w);
         } else {
-          row.appendChild(field("\u2026 its device on that hub", d.wake_device,
+          fOn.body.appendChild(field("\u2026 its device on that hub", d.wake_device,
             (t2) => { if (t2) d.wake_device = t2.trim(); else delete d.wake_device; },
             "that remote lists no devices"));
         }
@@ -16332,11 +16395,12 @@ class CharroRoomsEditor extends HTMLElement {
         wcmd.title = "Whatever the hub calls it for that device \u2014 PowerOn " +
           "on most, PowerToggle on some. A toggle is safe here: the wake only " +
           "fires when the screen is not already on.";
-        row.appendChild(wcmd);
+        fOn.body.appendChild(wcmd);
       }
       const x = document.createElement("button");
       x.className = "vdel"; x.textContent = "Remove screen";
       x.addEventListener("click", () => { v.displays.splice(i, 1); changed(); });
+      row.append(fOn.wrap, fSnd.wrap, fMore.wrap);
       row.appendChild(x);
       scrDet.appendChild(row);
       box.appendChild(scrDet);
@@ -16462,6 +16526,8 @@ class CharroRoomsEditor extends HTMLElement {
 
       const row = document.createElement("div");
       row.className = "vrowbox";
+      const sRem = this._vFold(`src:${key}:rem`, "Remote & player");
+      const sMore = this._vFold(`src:${key}:more`, "More");
       /* The name has to equal what the receiver reports, or the source
        * never matches and you get "no remote configured" for a source that
        * is plainly there - one wrong letter does it. So when the receiver
@@ -16487,7 +16553,7 @@ class CharroRoomsEditor extends HTMLElement {
         changed();
       });
       vo.append(voTxt, voBox);
-      row.appendChild(vo);
+      sMore.body.appendChild(vo);
 
       if (optsList && optsList.length && !spec.view_only) {
         const used = new Set(Object.keys(v.sources).filter((k) => k !== key));
@@ -16589,7 +16655,7 @@ class CharroRoomsEditor extends HTMLElement {
           changed();
         });
         lw.append(lt, ld);
-        row.appendChild(lw);
+        sMore.body.appendChild(lw);
       }
 
       row.appendChild(field("Title", spec.title, (s) => {
@@ -16606,8 +16672,8 @@ class CharroRoomsEditor extends HTMLElement {
         "paired to it \u2014 pick the hub here and the device below says " +
         "which of them \u2014 and anything else, a SuperBox or an Apple TV, " +
         "is just itself.";
-      row.appendChild(rem);
-      row.appendChild(ent("Media player", spec.media_player, ["media_player"], (s) => {
+      sRem.body.appendChild(rem);
+      sRem.body.appendChild(ent("Media player", spec.media_player, ["media_player"], (s) => {
         if (s) spec.media_player = s; else delete spec.media_player; },
         "media_player.living_room"));
       const svol = ent("Volume goes to", spec.volume, ["media_player"], (s) => {
@@ -16616,7 +16682,7 @@ class CharroRoomsEditor extends HTMLElement {
       svol.title = "For a room where every screen shares one amplifier. Leave " +
         "it blank and each screen\u2019s remote uses that screen\u2019s own " +
         "Volume field instead.";
-      row.appendChild(svol);
+      sRem.body.appendChild(svol);
       /* An Xbox's second way in: its remote switches between the Harmony
        * hub above and this, the Xbox integration, over the network. */
       if (spec.use === "xbox") {
@@ -16627,7 +16693,7 @@ class CharroRoomsEditor extends HTMLElement {
         nr.title = "The Xbox remote gets a switch between infrared through the Harmony hub and "
           + "the network through Home Assistant\u2019s Xbox integration. Blank finds the "
           + "integration\u2019s remote by itself.";
-        row.appendChild(nr);
+        sRem.body.appendChild(nr);
       }
 
       /* Whatever else this template asks for, taken from the template. A
@@ -16659,10 +16725,10 @@ class CharroRoomsEditor extends HTMLElement {
             changed();
           });
           w.append(t, dd);
-          row.appendChild(w);
+          sRem.body.appendChild(w);
           continue;
         }
-        row.appendChild(field(
+        sRem.body.appendChild(field(
           vk === "device" ? "Device on that hub" : prettyVar(vk),
           spec[vk], (s) => { if (s) spec[vk] = s; else delete spec[vk]; },
           vk === "device" ? "pick the Harmony hub above first" : ""));
@@ -16750,6 +16816,8 @@ class CharroRoomsEditor extends HTMLElement {
         det.appendChild(note);
       }
       row.appendChild(det);
+      if (sRem.body.children.length) row.appendChild(sRem.wrap);
+      if (sMore.body.children.length) row.appendChild(sMore.wrap);
 
       const x = document.createElement("button");
       x.className = "vdel"; x.textContent = "Remove source";
@@ -16775,8 +16843,13 @@ class CharroRoomsEditor extends HTMLElement {
     rm.className = "vdel";
     rm.textContent = "Remove video switching";
     rm.addEventListener("click", () => { delete this._room.video; changed(); });
-    box.append(addS, rm);
-    this._plainRemotes(box);
+    box.append(addS);
+    /* Remotes outside the picker are rare in a room with screens: there
+     * unless the room has some, otherwise under More settings. */
+    if ((this._room.remotes || []).length) this._plainRemotes(box);
+    else this._plainRemotes(more);
+    more.appendChild(rm);
+    box.appendChild(moreF.wrap);
   }
 
   /* A room with one screen and one box needs no switcher — its remotes live

@@ -1787,3 +1787,7 @@ In **Media & remotes**, each screen has **Wake over the network (MAC)**. **Find*
 - A Harmony hub set under it becomes the fallback: if the screen is still off 8 seconds after the packet, Charro sends the hub command.
 - The TV has to be left listening: LG **Turn on via Wi-Fi** and **Quick Start+**, Samsung **Power On with Mobile**.
 
+
+### Media & remotes, laid out
+
+Top to bottom: **Receiver** (one field - it's also where the live source is read from) and its switches, then **Screens**, then **Sources**. Each screen folds into **Turning it on** (MAC, Harmony fallback), **Sound** and **More**; each source into **Remote & player** and **More**. A dot on a fold means something in it is set. Everything an unusual room needs - reading the source from a matrix, Basic TV only, when the remotes show, remotes outside the picker - is under **More settings** at the bottom. **Swap the receiver** is its own fold.
