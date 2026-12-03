@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.192.0";
+const VERSION = "5.193.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6750,6 +6750,15 @@ function appPick(keys, sources, tvApp) {
   return keys.find((k) => !(sources[k] && sources[k].app)) || keys[0];
 }
 
+/* Which of the TV's inputs the receiver feeds. The screen's own setting,
+ * else a guess from the names (an LG calls it "Denon" once renamed, or
+ * after the receiver over HDMI-CEC). "" when nothing fits. */
+const TV_RX_INPUT = /denon|marantz|onkyo|pioneer|yamaha|receiver|\bavr?\b|e?arc\b/i;
+function tvInputFor(d, list) {
+  if (d && d.tv_input) return d.tv_input;
+  return (list || []).find((x) => TV_RX_INPUT.test(String(x))) || "";
+}
+
 function tvAudioKey(v) {
   return Object.keys((v && v.sources) || {}).find((k) => v.sources[k] && v.sources[k].view_only) || "";
 }
@@ -7323,6 +7332,9 @@ class CharroVideoCard extends HTMLElement {
         await Promise.resolve(this._hass.callService("media_player", "turn_on", {}, { entity_id: sf }))
           .catch((err) => console.error("charro-video-card: receiver on", err));
     }
+    /* the TV first: switched after, the receiver would hear the app's sound
+     * for a moment and TV Audio Switching would take it straight back */
+    if (domain === "media_player" && !spec.app) await this._tvToReceiver(d);
     try {
       if (domain === "media_player")
         await this._hass.callService("media_player", "select_source",
@@ -7336,6 +7348,21 @@ class CharroVideoCard extends HTMLElement {
     if (stuck && !this._showing(d, key)) await this._startDirect(d, key, spec);
     await this._wake(d);
     if (spec.app) await this._openApp(d, spec);
+  }
+
+  /* Leaving a TV app for a box on the receiver: the TV has to go back to
+   * the receiver's HDMI input, or it keeps playing the app - and a Denon
+   * with TV Audio Switching then follows the TV's sound back to TV Audio. */
+  async _tvToReceiver(d) {
+    const tv = screenTv(d);
+    const st = tv && tv.startsWith("media_player.") && this._hass.states[tv];
+    if (!st || OFFISH.includes(st.state)) return;
+    const a = st.attributes || {};
+    const want = tvInputFor(d, a.source_list);
+    if (!want || a.source === want) return;
+    await Promise.resolve(this._hass.callService("media_player", "select_source",
+      { source: want }, { entity_id: tv }))
+      .catch((err) => console.error("charro-video-card: TV input", want, err));
   }
 
   /* Open an app on the TV - after it is on, since a TV that is waking
@@ -16806,6 +16833,22 @@ class CharroRoomsEditor extends HTMLElement {
       const x = document.createElement("button");
       x.className = "vdel"; x.textContent = "Remove screen";
       x.addEventListener("click", () => { v.displays.splice(i, 1); changed(); });
+      {
+        const tvId = screenTv(d);
+        const tst = tvId && tvId.startsWith("media_player.") && this._hass.states[tvId];
+        const tlist = (tst && tst.attributes && tst.attributes.source_list) || [];
+        const guess = tvInputFor({}, tlist);
+        if (tlist.length && (this._room.receiver_entity || v.source_from)) {
+          const f = pickField("TV input the receiver is on", d.tv_input || "",
+            tlist.filter((x) => /^hdmi|denon|marantz|onkyo|pioneer|yamaha|receiver|avr|arc/i.test(String(x))),
+            (x) => { if (x) d.tv_input = x; else delete d.tv_input; changed(); });
+          const first = f.querySelector ? f.querySelector("option") : null;
+          if (first && !first.value) first.textContent = guess ? `\u2014 ${guess} (found) \u2014` : "\u2014 none \u2014";
+          f.title = "Picking a source on the receiver puts the TV back on this input - leaving a TV app "
+            + "for the SuperBox, say.";
+          row.appendChild(f);
+        }
+      }
       row.append(fOn.wrap, fSnd.wrap, fMore.wrap);
       row.appendChild(x);
       scrDet.appendChild(row);
