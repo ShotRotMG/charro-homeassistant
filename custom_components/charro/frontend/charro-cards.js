@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.174.0";
+const VERSION = "5.175.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -12827,8 +12827,41 @@ const PANEL_USED = {
   readings: (r) => !!readingList(r).length,
   vehicles: (r) => !!roomVehicles(r).length || !!(r.vehicles || []).length,
   scenes: (r) => !!((r.scene_skip || []).length || (r.scenes && Object.keys(r.scenes).length)),
-  adv:   (r) => !!(r.sections || r.cards || r.media_card || r.camera_card),
+  adv:   (r) => !!(r.cards || r.media_card || r.camera_card
+                  || (r.sections && !(r.layout && r.layout.length))),
 };
+/* The room form in the panel. The page and pop-up fields almost always
+ * want their blank default, so they fold into one closed group. In Simple,
+ * a group this room has nothing in is left out - Lights, Fans, Climate -
+ * and offered as a button under "This room has no...", the same as the
+ * panels. `shown` remembers a group revealed by one. */
+const ROOM_PAGE_FIELDS = ["tile_size", "popup_hash", "page_path", "popup_width"];
+function roomFormGroups(room) {
+  return ROOM_SCHEMA.filter((f) => f.type === "expandable" && f.title !== "Media")
+    .map((f) => ({ title: f.title, used: f.schema.some((x) => {
+      const v = room[x.name];
+      return Array.isArray(v) ? v.length > 0 : !!v;
+    }) }));
+}
+function roomFormSchema(room, simple, shown, expanded) {
+  const out = [];
+  const page = [];
+  for (const f of ROOM_SCHEMA) {
+    if (["room", "mode"].includes(f.name) || f.title === "Media") continue;
+    if (ROOM_PAGE_FIELDS.includes(f.name)) { page.push(f); continue; }
+    if (f.type === "expandable") {
+      const g = roomFormGroups(room).find((x) => x.title === f.title);
+      if (simple && !(g && g.used) && !(shown || {})["form:" + f.title]) continue;
+      out.push({ ...f, expanded: !!expanded || !!(shown || {})["form:" + f.title] });
+    } else out.push(f);
+  }
+  // after the name and icon, before the entity groups
+  const at = out.findIndex((f) => f.type === "expandable");
+  const grp = { type: "expandable", name: "", title: "Page & pop-up", icon: "mdi:link-variant",
+    expanded: false, schema: page };
+  if (at < 0) out.push(grp); else out.splice(at, 0, grp);
+  return out;
+}
 const PANEL_ADD = { video: "Media & remotes", music: "Music", water: "Pool & water",
   doors: "Door / motion alert", gates: "Gates", cams: "Cameras",
   chips: "Chips", readings: "Readings", vehicles: "Vehicles", scenes: "Scenes", adv: "Advanced" };
@@ -14680,7 +14713,12 @@ class CharroRoomsEditor extends HTMLElement {
       catch (err) { this._say(`Camera card: ${err.message}`, "err"); }
     });
 
-    advBody.append(h2, secs, h5, mc, h7, cc, h3, ta, h6, rj);
+    /* Sections order the automatic body only, so with a layout they do
+     * nothing. The whole-room JSON is gone: the Paste tab does that job,
+     * with a preview, and nothing here should need typing JSON. */
+    void h6; void rj;
+    if (!(this._room.layout && this._room.layout.length)) advBody.append(h2, secs);
+    advBody.append(h5, mc, h7, cc, h3, ta);
     const advanced = this._panel("Advanced",
       "Section order, the media card override, and raw cards", "mdi:tune",
       "_advOpen", advBody);
@@ -14699,7 +14737,10 @@ class CharroRoomsEditor extends HTMLElement {
     for (const h of hosts.filter(keep)) this._left.appendChild(h[1]);
 
     const rest = hosts.filter((h) => !keep(h));
-    if (rest.length) {
+    const restForm = simple
+      ? roomFormGroups(this._room).filter((g) => !g.used && !this._shownPanels["form:" + g.title])
+      : [];
+    if (rest.length || restForm.length) {
       const more = document.createElement("div");
       more.className = "vmore";
       const cap = document.createElement("div");
@@ -14708,6 +14749,17 @@ class CharroRoomsEditor extends HTMLElement {
       more.appendChild(cap);
       const row = document.createElement("div");
       row.className = "vmorerow";
+      for (const g of restForm) {
+        const b = document.createElement("button");
+        b.className = "tiny";
+        b.textContent = g.title;
+        b.title = `Show the ${g.title} fields for this room`;
+        b.addEventListener("click", () => {
+          this._shownPanels["form:" + g.title] = true;
+          this._renderForm();
+        });
+        row.appendChild(b);
+      }
       for (const [k] of rest) {
         const b = document.createElement("button");
         b.className = "tiny";
@@ -16581,10 +16633,8 @@ class CharroRoomsEditor extends HTMLElement {
    * panel below asks for the same three fields, next to the screens they
    * belong with. */
   _schema() {
-    return ROOM_SCHEMA
-      .filter((f) => !["room", "mode"].includes(f.name))
-      .filter((f) => f.title !== "Media")
-      .map((f) => (f.type === "expandable" ? { ...f, expanded: this._expanded } : f));
+    return roomFormSchema(this._room || {}, this._simpleOn(), this._shownPanels || {},
+      this._expanded);
   }
 
   _formData() {
