@@ -1798,3 +1798,7 @@ In the **Receiver** fold, **Receiver remote** can be Off, Everyone or **Admins o
 ### Music mode
 
 When the receiver is on a music input - AirPlay shows as **NET** on a Denon, plus HEOS, Bluetooth, Spotify and the like - the room shows **Music** instead of a source: a ♪ Music chip on the tile (the song on hover), and in the pop-up what's playing, play/pause/skip and the receiver's volume, with the TV left off. Which inputs count and what it's called are in **Receiver → Music**.
+
+### TV app sources
+
+A source can **open an app on the TV** (Media & remotes → the source → *Opens an app on the TV*). Picking it sets the receiver's input as usual (TV Audio, filled in for you), turns the TV on if it isn't, and opens the app. Several sources can share TV Audio - the TV's own apps and YouTube TV, say - and the TV's current app decides which one is lit.

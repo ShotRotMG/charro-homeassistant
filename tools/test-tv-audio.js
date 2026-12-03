@@ -29,5 +29,39 @@ eq(T.tvAudioGuess(["SAT"]), "", "none when there isn't one");
   c._hass.states[RX].attributes.source = "DISH Joey";
   eq(c._sourceOf(v.displays[0]), "Dish", "and DISH Joey still lands on Dish");
 }
-console.log(fails ? `\n${fails} FAILED` : "\nall passed");
-process.exit(fails ? 1 : 0);
+
+// an app source: YouTube TV shares TV Audio with the TV's own apps
+{
+  const RX = "media_player.denon", TV = "media_player.lg";
+  const v = { source_from: RX, displays: [{ name: "TV", screen: TV }],
+    sources: { Screen: { view_only: true, media_player: TV, live_input: "TV Audio" },
+      "YouTube TV": { input: "TV Audio", app: "YouTube TV", media_player: TV } } };
+  const c = Object.create(T.CharroVideoCard.prototype);
+  c._v = v; c._config = { video: v };
+  c._hass = { states: { [RX]: { state: "on", attributes: { source: "TV Audio" } },
+    [TV]: { state: "on", attributes: { source: "YouTube TV" } } } };
+  eq(c._sourceOf(v.displays[0]), "YouTube TV", "TV on YouTube TV: the YouTube TV source");
+  c._hass.states[TV].attributes.source = "Netflix";
+  eq(c._sourceOf(v.displays[0]), "Screen", "TV on anything else: the TV's own apps");
+  eq(T.appPick(["a"], {}, ""), "a", "one match is that match");
+}
+
+// picking it: the receiver to TV Audio, then the app on the TV
+(async () => {
+  const RX = "media_player.denon", TV = "media_player.lg";
+  const v = { source_from: RX, displays: [{ name: "TV", screen: TV }],
+    sources: { "YouTube TV": { input: "TV Audio", app: "YouTube TV", media_player: TV } } };
+  const calls = [];
+  const c = Object.create(T.CharroVideoCard.prototype);
+  c._v = v; c._config = { video: v }; c._render = () => {};
+  c._hass = { callService: async (...a) => { calls.push([a[1], a[2], a[3] && a[3].entity_id]); },
+    states: { [RX]: { state: "on", attributes: { source: "DISH Joey", source_list: ["DISH Joey", "TV Audio"] } },
+      [TV]: { state: "on", attributes: { source: "Live TV" } } } };
+  c._focusName = () => "TV"; c._display = () => v.displays[0];
+  await c._pickSource("YouTube TV");
+  const picks = calls.filter((x) => x[0] === "select_source");
+  eq(picks, [["select_source", { source: "TV Audio" }, RX], ["select_source", { source: "YouTube TV" }, TV]],
+    "picking YouTube TV: the Denon to TV Audio, then the app on the LG");
+  console.log(fails ? `\n${fails} FAILED` : "\nall passed");
+  process.exit(fails ? 1 : 0);
+})();

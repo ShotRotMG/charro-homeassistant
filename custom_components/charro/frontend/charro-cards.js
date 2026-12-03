@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.190.0";
+const VERSION = "5.191.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6711,6 +6711,16 @@ function receiverRemoteFor(v, user) {
   return true;
 }
 
+/* Several sources can share one receiver input - the TV's own apps and
+ * YouTube TV both come in on TV Audio. Then the TV's current app decides:
+ * the source whose `app` it is, else the one with no app. */
+function appPick(keys, sources, tvApp) {
+  if (keys.length < 2) return keys[0];
+  const by = keys.find((k) => sources[k] && sources[k].app && sources[k].app === tvApp);
+  if (by) return by;
+  return keys.find((k) => !(sources[k] && sources[k].app)) || keys[0];
+}
+
 function tvAudioKey(v) {
   return Object.keys((v && v.sources) || {}).find((k) => v.sources[k] && v.sources[k].view_only) || "";
 }
@@ -6949,9 +6959,16 @@ class CharroVideoCard extends HTMLElement {
     const val = lf.startsWith("media_player.") ? (a.source || "") : st.state;
     if (!val) return null;
     const list = a.source_list || a.options || [];
-    for (const [key, spec] of srcs)
-      if (spec && liveInputFor(key, spec, list.length ? list : [val]) === val) return key;
-    return null;
+    const hits = srcs.filter(([key, spec]) => spec && liveInputFor(key, spec, list.length ? list : [val]) === val)
+      .map(([key]) => key);
+    return hits.length ? appPick(hits, this._v.sources || {}, this._tvApp(d)) : null;
+  }
+
+  /* The app the TV says it is on (an LG reports YouTube TV, Netflix...). */
+  _tvApp(d) {
+    const tv = screenTv(d);
+    const st = tv && this._hass.states[tv];
+    return (st && st.attributes && st.attributes.source) || "";
   }
 
   /* A view-only source - the television's own apps, say - isn't something
@@ -6973,12 +6990,15 @@ class CharroVideoCard extends HTMLElement {
       }
       // the thing that knows beats the thing that remembers
       if (told !== null) return told;
-      for (const [key, spec] of Object.entries(this._v.sources || {}))
-        if (((spec && spec.input) || key) === cur) return key;
-      /* then by live_input: the TV's own apps have no input to pick, only
-       * one the receiver reports - TV Audio - so that is how they match */
-      for (const [key, spec] of Object.entries(this._v.sources || {}))
-        if (spec && spec.live_input === cur) return key;
+      {
+        /* by input, or by live_input: the TV's own apps have no input to
+         * pick, only one the receiver reports - TV Audio. Several can share
+         * it; the TV's current app decides between them. */
+        const all = this._v.sources || {};
+        const hits = Object.keys(all).filter((k) => ((all[k] && all[k].input) || k) === cur
+          || (all[k] && all[k].live_input === cur));
+        if (hits.length) return appPick(hits, all, this._tvApp(d));
+      }
       return cur;             // on an input no source in the room names
     }
     if (told !== null) return told;
@@ -7286,6 +7306,24 @@ class CharroVideoCard extends HTMLElement {
     }
     if (stuck && !this._showing(d, key)) await this._startDirect(d, key, spec);
     await this._wake(d);
+    if (spec.app) await this._openApp(d, spec);
+  }
+
+  /* Open an app on the TV - after it is on, since a TV that is waking
+   * ignores what it is told. Waits up to 20 seconds for it. */
+  async _openApp(d, spec) {
+    const tv = (spec.media_player && spec.media_player.startsWith("media_player.") && spec.media_player)
+      || screenTv(d);
+    if (!tv || !tv.startsWith("media_player.")) return;
+    const on = () => { const st = this._hass.states[tv]; return st && !OFFISH.includes(st.state); };
+    if (!on()) {
+      await Promise.resolve(this._hass.callService("media_player", "turn_on", {}, { entity_id: tv }))
+        .catch(() => {});
+      for (let i = 0; i < 40 && !on(); i++) await new Promise((r) => setTimeout(r, 500));
+    }
+    await Promise.resolve(this._hass.callService("media_player", "select_source",
+      { source: spec.app }, { entity_id: tv }))
+      .catch((err) => console.error("charro-video-card: open app", spec.app, err));
   }
 
   /* Is this screen already showing that source? On, and - where live_from
@@ -17153,6 +17191,27 @@ class CharroRoomsEditor extends HTMLElement {
         note.className = "vnote";
         note.textContent = "Home Assistant\u2019s action editor isn\u2019t available on this page.";
         det.appendChild(note);
+      }
+      /* An app on the TV (YouTube TV): picking the source sets the
+       * receiver's input as usual, then opens the app once the TV is on. */
+      if (!spec.view_only) {
+        const tvId = ((v.displays || []).map(screenTv).find((x) => String(x || "").startsWith("media_player.")) || "");
+        const tst = tvId && this._hass.states[tvId];
+        const apps = ((tst && tst.attributes && tst.attributes.source_list) || [])
+          .filter((x) => !/^hdmi\b|^denon$|^av\b|^component|^live tv$/i.test(String(x)));
+        if (apps.length || spec.app) {
+          row.appendChild(pickField("Opens an app on the TV", spec.app || "", apps, (x) => {
+            if (x) {
+              spec.app = x;
+              if (!spec.media_player) spec.media_player = tvId;
+              const ti = tvAudioInput(v);
+              if (!spec.input && ti) spec.input = ti;
+              const vo = tvAudioKey(v);
+              if (!spec.use && vo && v.sources[vo].use) spec.use = v.sources[vo].use;
+            } else delete spec.app;
+            changed();
+          }));
+        }
       }
       row.appendChild(det);
       if (sRem.body.children.length) row.appendChild(sRem.wrap);
