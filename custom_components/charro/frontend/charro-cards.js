@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.201.0";
+const VERSION = "5.202.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6568,17 +6568,18 @@ def("charro-zone-source", CharroZoneSource);
  */
 const RM_BTN = {
   power: ["mdi:power", "Power"], input: ["mdi:import", "Input"], home: ["mdi:home", "Home"],
-  menu: ["mdi:menu", "Menu"], back: ["mdi:arrow-left", "Back"], info: ["mdi:information-outline", "Info"],
-  guide: ["mdi:television-guide", "Guide"], exit: ["mdi:exit-to-app", "Exit"], dvr: ["mdi:record-rec", "DVR"],
+  menu: ["mdi:menu", "Menu"], back: ["mdi:keyboard-backspace", "Back"], info: ["mdi:information", "Info"],
+  guide: ["mdi:television-box", "Guide"], exit: ["mdi:exit-to-app", "Exit"], dvr: ["mdi:audio-video", "DVR"],
   up: ["mdi:chevron-up", "Up"], down: ["mdi:chevron-down", "Down"], left: ["mdi:chevron-left", "Left"],
   right: ["mdi:chevron-right", "Right"], ok: ["mdi:circle-medium", "OK"],
   play_pause: ["mdi:play-pause", "Play / pause"], rewind: ["mdi:rewind", "Rewind"],
-  ff: ["mdi:fast-forward", "Fast forward"], skip_back: ["mdi:skip-backward", "Skip back"],
-  skip_fwd: ["mdi:skip-forward", "Skip forward"],
-  vol_up: ["mdi:volume-plus", "Volume up"], vol_down: ["mdi:volume-minus", "Volume down"],
-  mute: ["mdi:volume-mute", "Mute"], ch_up: ["mdi:chevron-up", "Channel up"], ch_down: ["mdi:chevron-down", "Channel down"],
+  ff: ["mdi:fast-forward", "Fast forward"], skip_back: ["mdi:skip-previous", "Skip back"],
+  skip_fwd: ["mdi:skip-next", "Skip forward"],
+  vol_up: ["mdi:volume-high", "Volume up"], vol_down: ["mdi:volume-medium", "Volume down"],
+  mute: ["mdi:volume-low", "Mute"], ch_up: ["mdi:arrow-up-circle", "Channel up"], ch_down: ["mdi:arrow-down-circle", "Channel down"],
 };
 for (let i = 0; i <= 9; i++) RM_BTN["n" + i] = [`mdi:numeric-${i}`, String(i)];
+const RM_REPEAT_MAX_MS = 8000;
 for (const x of ["a", "b", "x", "y"]) RM_BTN["x" + x] = [`mdi:alpha-${x}-circle-outline`, x.toUpperCase()];
 RM_BTN.top_menu = ["mdi:menu-open", "Top menu"];
 const RM_BLOCKS = { pad: "D-pad / swipe", vol: "Volume", ch: "Channel", nums: "Number pad" };
@@ -6804,24 +6805,26 @@ const RM_CSS = `
 .crm{ display:flex; flex-direction:column; gap:10px; padding:4px 0 8px; user-select:none; -webkit-user-select:none; }
 .crm .row{ display:flex; gap:6px; justify-content:space-evenly; }
 .crm button{ font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
-.crm .k{ flex:0 0 48px; width:48px; height:48px; border-radius:50%; display:grid; place-items:center;
+.crm .k{ flex:1 1 0; min-width:0; max-width:76px; height:64px; border-radius:16px; display:grid; place-items:center;
   border:none; background:none; padding:0; }
 .crm .k.gap{ visibility:hidden; }
 .crm .k:active, .crm .k.on{ background:rgba(127,127,127,.28); }
-.crm .k ha-icon{ --mdc-icon-size:24px; }
+.crm .k ha-icon{ --mdc-icon-size:44px; }
 .crm .k .t{ font-size:13px; font-weight:700; }
-.crm .k:has(.t){ width:auto; flex:0 0 auto; min-width:48px; padding:0 6px; border-radius:24px; }
+.crm .k:has(.t){ max-width:none; flex:0 1 auto; min-width:56px; padding:0 8px; }
+.crm .k .t{ font-size:17px; }
 .crm .padw{ position:relative; display:flex; justify-content:center; }
-.crm .dpad{ position:relative; width:min(200px, 60vw); aspect-ratio:1; border-radius:50%;
+.crm .dpad{ position:relative; width:min(100%, 340px); aspect-ratio:1; border-radius:50%;
   border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.08); }
-.crm .dpad .d{ position:absolute; display:grid; place-items:center; border:none; background:none; width:34%; height:34%; border-radius:50%; }
+.crm .dpad .d{ position:absolute; display:grid; place-items:center; border:none; background:none; border-radius:24px; }
 .crm .dpad .d:active{ background:rgba(127,127,127,.22); }
-.crm .dpad .d ha-icon{ --mdc-icon-size:34px; }
-.crm .dpad .u{ top:2%; left:33%; } .crm .dpad .dn{ bottom:2%; left:33%; }
-.crm .dpad .l{ left:2%; top:33%; } .crm .dpad .r{ right:2%; top:33%; }
-.crm .dpad .ok{ top:31%; left:31%; width:38%; height:38%; background:rgba(127,127,127,.16);
-  border:1px solid var(--divider-color, rgba(255,255,255,.12)); font-weight:800; font-size:16px; }
-.crm .swipe{ width:min(220px, 64vw); aspect-ratio:1.1; border-radius:22px; touch-action:none;
+.crm .dpad .d ha-icon{ --mdc-icon-size:48px; }
+/* big tap areas: each arrow owns its whole side of the circle */
+.crm .dpad .u{ top:0; left:25%; width:50%; height:30%; } .crm .dpad .dn{ bottom:0; left:25%; width:50%; height:30%; }
+.crm .dpad .l{ left:0; top:25%; width:30%; height:50%; } .crm .dpad .r{ right:0; top:25%; width:30%; height:50%; }
+.crm .dpad .ok{ top:31%; left:31%; width:38%; height:38%; border-radius:50%; background:rgba(127,127,127,.16);
+  border:1px solid var(--divider-color, rgba(255,255,255,.12)); font-weight:800; font-size:22px; }
+.crm .swipe{ width:min(100%, 340px); aspect-ratio:1.1; border-radius:22px; touch-action:none;
   border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.08);
   display:grid; place-items:center; color:var(--secondary-text-color); font-size:13px; }
 .crm .swipe.hit{ background:rgba(127,127,127,.2); }
@@ -6829,12 +6832,12 @@ const RM_CSS = `
   border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.08); }
 .crm .navsw ha-icon{ --mdc-icon-size:20px; color:var(--secondary-text-color); }
 .crm .rock{ display:flex; flex-direction:column; align-items:center; gap:4px; flex:0 0 auto; }
-.crm .rock .k{ width:64px; max-width:none; height:42px; }
+.crm .rock .k{ width:72px; max-width:none; height:60px; flex:0 0 auto; }
 .crm .rock .cap{ font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--secondary-text-color); }
 .crm .rocks{ display:flex; justify-content:space-around; gap:16px; }
 .crm .numsh{ border:none; background:none; color:var(--secondary-text-color); font-size:13px; display:flex;
   align-items:center; gap:4px; margin:0 auto; }
-.crm .nums{ display:grid; grid-template-columns:repeat(3, 48px); gap:6px 24px; justify-content:center; }
+.crm .nums{ display:grid; grid-template-columns:repeat(3, 72px); gap:6px 24px; justify-content:center; }
 .crm .nums .k{ max-width:none; }
 `;
 
@@ -6872,16 +6875,43 @@ function charroRemoteDom(ctx) {
   };
   /* Arrows repeat while held - scrolling a guide one press at a time is
    * the worst thing about a phone remote. */
+  /* A repeat must always end. The button holds the pointer so the lift
+   * reaches it even off the button, and the window, a hidden page, the
+   * button leaving the page and a hard time limit all stop it too - a
+   * missed pointerup once left Left sending forever. */
   const press = (b, id, repeat) => {
-    let t1 = null, t2 = null;
-    const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = t2 = null; b.classList.remove("on"); };
+    let t1 = null, t2 = null, began = 0;
+    const stop = () => {
+      clearTimeout(t1); clearInterval(t2); t1 = t2 = null; b.classList.remove("on");
+      if (typeof window !== "undefined" && window.removeEventListener) {
+        window.removeEventListener("pointerup", stop);
+        window.removeEventListener("pointercancel", stop);
+        window.removeEventListener("blur", stop);
+      }
+      if (typeof document !== "undefined" && document.removeEventListener) document.removeEventListener("visibilitychange", stop);
+    };
     b.addEventListener("pointerdown", (ev) => {
       ev.preventDefault();
+      stop();
+      try { if (ev.pointerId != null && b.setPointerCapture) b.setPointerCapture(ev.pointerId); } catch (e) { /* fine */ }
       b.classList.add("on");
       send(id);
-      if (repeat) t1 = setTimeout(() => { t2 = setInterval(() => send(id), 220); }, 450);
+      if (!repeat) return;
+      began = Date.now();
+      if (typeof window !== "undefined" && window.addEventListener) {
+        window.addEventListener("pointerup", stop);
+        window.addEventListener("pointercancel", stop);
+        window.addEventListener("blur", stop);
+      }
+      if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("visibilitychange", stop);
+      t1 = setTimeout(() => {
+        t2 = setInterval(() => {
+          if (b.isConnected === false || Date.now() - began > RM_REPEAT_MAX_MS) { stop(); return; }
+          send(id);
+        }, 220);
+      }, 450);
     });
-    for (const e of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(e, stop);
+    for (const e of ["pointerup", "pointerleave", "pointercancel", "lostpointercapture"]) b.addEventListener(e, stop);
   };
   const look = lay.look || {};
   const key = (id) => {

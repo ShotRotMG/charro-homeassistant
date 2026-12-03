@@ -70,6 +70,23 @@ setTimeout(() => {
     "OK goes to the LG, volume to the Denon");
   const fixed = T.rmLayout("webos", { remote_layouts: { webos: { rows: [["back"]], custom: {} } } });
   eq(fixed.rows, [["back"]], "the house's own layout wins");
+  if (fails) { console.log(`\n${fails} FAILED`); process.exit(1); }
+}, 10);
+
+// held arrows repeat, and always stop
+(async () => {
+  const sent = [];
+  const H2 = { callService: async (...a) => { sent.push(a[2] && a[2].button); }, states: {}, entities: {} };
+  const r2 = T.charroRemoteDom({ getHass: () => H2, target: { kind: "webos", player: "media_player.lg" }, vol: "",
+    layout: { rows: [["pad"]], custom: {} } });
+  const left = r2.querySelector(".l");
+  left.dispatchEvent({ type: "pointerdown", preventDefault() {}, pointerId: 1 });
+  await new Promise((r) => setTimeout(r, 950));
+  const held = sent.length;
+  left.dispatchEvent({ type: "lostpointercapture" });
+  await new Promise((r) => setTimeout(r, 600));
+  eq(held >= 3 && sent.every((b) => b === "LEFT"), true, "held Left repeats");
+  eq(sent.length, held, "and stops the moment the finger is gone");
   console.log(fails ? `\n${fails} FAILED` : "\nall passed");
   process.exit(fails ? 1 : 0);
-}, 10);
+})();
