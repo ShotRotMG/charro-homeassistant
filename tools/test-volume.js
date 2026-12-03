@@ -65,6 +65,9 @@ async function render(h, v = VIDEO) {
   eq(T.volLabel(42, {}), "42", "percent by default");
   eq(T.volLabel(50, { volume_display: "db" }), "-32.0 dB", "dB with the default ends (-82 to +18)");
   eq(T.volLabel(82, { volume_display: "db" }), "0.0 dB", "82% is 0 dB at the defaults");
+  eq(T.volLabel(68.5, { volume_display: "abs" }, "denonavr"), "68.5", "a Denon's 0-98: 68.5 reads 68.5, as its display does");
+  eq(T.volLabel(68.5, { volume_display: "db" }, "denonavr"), "-11.5 dB", "the same volume in dB");
+  eq(T.volLabel(0, { volume_display: "abs" }, "denonavr"), "Min", "the bottom is Min");
   eq(T.volLabel(90, { volume_display: "db" }), "+8.0 dB", "above 0 gets a plus");
   eq(T.volLabel(50, { volume_display: "db" }, "denonavr"), "-30.0 dB", "a Denon: 50% is -30 dB (volume_level = (dB + 80) / 100)");
   eq(T.volLabel(80, { volume_display: "db" }, "denonavr"), "0.0 dB", "80% is 0 dB on a Denon");

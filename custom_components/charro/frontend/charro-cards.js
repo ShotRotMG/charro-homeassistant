@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.187.0";
+const VERSION = "5.188.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -2005,11 +2005,15 @@ function volDbEnds(v, platform) {
   return [lo == null ? def[0] : lo, hi == null ? def[1] : hi];
 }
 function volLabel(pct, v, platform) {
-  if (!v || v.volume_display !== "db") return String(Math.round(pct * 10) / 10);
+  const mode = v && v.volume_display;
+  if (mode !== "db" && mode !== "abs") return String(Math.round(pct * 10) / 10);
   if (pct <= 0) return "Min";
   const [lo, hi] = volDbEnds(v, platform);
   // to 0.1, not to the half-dB: rounding twice would swallow a step
   const db = Math.round((lo + (hi - lo) * pct / 100) * 10) / 10;
+  /* the receiver's own 0-98 dial: the same dB counted up from the bottom,
+   * so a Denon's -11.5 dB reads 68.5, as its display does */
+  if (mode === "abs") return (Math.round((db - lo) * 10) / 10).toFixed(1);
   return `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`;
 }
 
@@ -16412,10 +16416,10 @@ class CharroRoomsEditor extends HTMLElement {
     if (v.volume_bar === true) {
       const fk = this._fields(changed);
       rxb.appendChild(fk.sel("Volume shows as", v.volume_display || "",
-        [["", "percent"], ["db", "decibels"]],
+        [["", "percent"], ["db", "decibels"], ["abs", "the receiver's 0\u201398 (like a Denon)"]],
         (x) => { if (x) v.volume_display = x; else delete v.volume_display; },
         "Decibels are worked out from the percent - set the two ends to match the receiver's display."));
-      if (v.volume_display === "db") {
+      if (v.volume_display === "db" || v.volume_display === "abs") {
         const num = (k) => (x) => {
           if (x === "" || !isFinite(Number(x))) delete v[k]; else v[k] = Number(x);
         };
