@@ -66,6 +66,9 @@ async function render(h, v = VIDEO) {
   eq(T.volLabel(50, { volume_display: "db" }), "-32.0 dB", "dB with the default ends (-82 to +18)");
   eq(T.volLabel(82, { volume_display: "db" }), "0.0 dB", "82% is 0 dB at the defaults");
   eq(T.volLabel(90, { volume_display: "db" }), "+8.0 dB", "above 0 gets a plus");
+  eq(T.volLabel(50, { volume_display: "db" }, "denonavr"), "-30.0 dB", "a Denon: 50% is -30 dB (volume_level = (dB + 80) / 100)");
+  eq(T.volLabel(80, { volume_display: "db" }, "denonavr"), "0.0 dB", "80% is 0 dB on a Denon");
+  eq(T.volLabel(50, { volume_display: "db", volume_db_min: -82 }, "denonavr"), "-31.0 dB", "a room's own ends still win");
   eq(T.volLabel(0, { volume_display: "db" }), "Min", "the bottom is Min");
   eq(T.volLabel(50, { volume_display: "db", volume_db_min: -80, volume_db_max: 12 }), "-34.0 dB", "the ends are settable");
   eq(T.volLabel(33, { volume_display: "db", volume_db_min: -80, volume_db_max: 12 }), "-49.6 dB", "to a tenth");

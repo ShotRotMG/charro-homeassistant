@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.169.0";
+const VERSION = "5.170.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -1889,13 +1889,21 @@ function dropButtons(rows, names) {
  * are settable because they depend on the receiver and on its Volume
  * Resolution; the defaults suit a Pioneer at resolution 200. */
 const VOL_DB_MIN = -82, VOL_DB_MAX = 18;
-function volLabel(pct, v) {
+/* The dB at each end, by receiver. Home Assistant's Denon/Marantz
+ * integration sets volume_level to (dB + 80) / 100, so 0% is -80 dB and
+ * 100% would be +20 - the receiver itself tops out at +18, which is 98%.
+ * Anything else gets the Pioneer defaults. A room's own ends always win. */
+const VOL_DB_ENDS = { denonavr: [-80, 20], heos: [-80, 20] };
+function volDbEnds(v, platform) {
+  const own = (k) => (v && isFinite(Number(v[k])) && v[k] !== "" && v[k] != null ? Number(v[k]) : null);
+  const def = VOL_DB_ENDS[platform] || [VOL_DB_MIN, VOL_DB_MAX];
+  const lo = own("volume_db_min"), hi = own("volume_db_max");
+  return [lo == null ? def[0] : lo, hi == null ? def[1] : hi];
+}
+function volLabel(pct, v, platform) {
   if (!v || v.volume_display !== "db") return String(Math.round(pct * 10) / 10);
   if (pct <= 0) return "Min";
-  const lo = isFinite(Number(v.volume_db_min)) && v.volume_db_min !== "" && v.volume_db_min != null
-    ? Number(v.volume_db_min) : VOL_DB_MIN;
-  const hi = isFinite(Number(v.volume_db_max)) && v.volume_db_max !== "" && v.volume_db_max != null
-    ? Number(v.volume_db_max) : VOL_DB_MAX;
+  const [lo, hi] = volDbEnds(v, platform);
   // to 0.1, not to the half-dB: rounding twice would swallow a step
   const db = Math.round((lo + (hi - lo) * pct / 100) * 10) / 10;
   return `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`;
@@ -7437,11 +7445,13 @@ class CharroVideoCard extends HTMLElement {
     slider.className = "vvs";
     slider.setAttribute("aria-label", "Volume");
     let holding = false;
+    // which integration the receiver comes from decides where its dB sit
+    const volPlat = ((this._hass.entities || {})[vol] || {}).platform || "";
     slider.addEventListener("pointerdown", () => { holding = true; });
     slider.addEventListener("pointerup", () => { holding = false; });
     // while dragging, the number says where it will land
     slider.addEventListener("input", () => {
-      val.textContent = volLabel(Number(slider.value), mp ? this._v : null);
+      val.textContent = volLabel(Number(slider.value), mp ? this._v : null, volPlat);
     });
     slider.addEventListener("change", () => {
       holding = false;
@@ -7471,7 +7481,7 @@ class CharroVideoCard extends HTMLElement {
         n = st && isFinite(Number(st.state)) ? Number(st.state) : null;
       }
       if (!holding && n != null) slider.value = String(n);
-      val.textContent = n == null ? "" : volLabel(n, mp ? this._v : null);
+      val.textContent = n == null ? "" : volLabel(n, mp ? this._v : null, volPlat);
       const muted = muteId ? !!(h.states[muteId] && h.states[muteId].state === "on")
                            : !!a.is_volume_muted;
       if (mute) {
@@ -15528,10 +15538,14 @@ class CharroRoomsEditor extends HTMLElement {
         const num = (k) => (x) => {
           if (x === "" || !isFinite(Number(x))) delete v[k]; else v[k] = Number(x);
         };
+        /* the placeholder is what blank actually means for this receiver */
+        const rxv = (this._room && this._room.receiver_entity) || v.source_from || "";
+        const plat = ((this._hass && this._hass.entities) || {})[rxv];
+        const [dlo, dhi] = volDbEnds({}, plat && plat.platform);
         box.appendChild(fk.text("dB at 0%", v.volume_db_min == null ? "" : String(v.volume_db_min),
-          num("volume_db_min"), String(VOL_DB_MIN)));
+          num("volume_db_min"), String(dlo)));
         box.appendChild(fk.text("dB at 100%", v.volume_db_max == null ? "" : String(v.volume_db_max),
-          num("volume_db_max"), "+" + VOL_DB_MAX));
+          num("volume_db_max"), "+" + dhi));
         const hp = document.createElement("div");
         hp.className = "vhelp";
         hp.textContent = "To check: set a volume, compare the bar with the receiver's display, "
