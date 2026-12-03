@@ -19,5 +19,14 @@ eq([("receiver_entity" in r), ("source_from" in r.video)], [false, false], "clea
 r = {};
 R(r, "media_player.x");
 eq(r, { receiver_entity: "media_player.x" }, "a room without screens just gets the field");
+const hass = { entities: { "media_player.denon": { platform: "denonavr" }, "media_player.denon_ma": { platform: "music_assistant" },
+    "media_player.tv": { platform: "webostv" }, "media_player.onk": { platform: "onkyo" } },
+  states: { "media_player.denon": { attributes: { friendly_name: "Denon" } },
+    "media_player.denon_ma": { attributes: { friendly_name: "Denon (MA)", sound_mode_list: ["x"] } },
+    "media_player.tv": { attributes: { friendly_name: "TV" } },
+    "media_player.onk": { attributes: { friendly_name: "Onkyo" } },
+    "media_player.odd": { attributes: { friendly_name: "Odd", sound_mode_list: ["STEREO"] } } } };
+eq(T.receiverChoices(hass, "").map(([id]) => id), ["media_player.denon", "media_player.odd", "media_player.onk"], "receivers by integration or listening modes, not Music Assistant's copy or the TV");
+eq(T.receiverChoices(hass, "media_player.tv").some(([id]) => id === "media_player.tv"), true, "the current one is always offered");
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);

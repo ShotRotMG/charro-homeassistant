@@ -427,10 +427,9 @@ Setup, the arrows, Enter, Back, Option, Info — shown on the screen.
 
 ### Swapping a room's receiver
 
-New receiver? In Media & remotes, **Swap the receiver for** takes the new
-`media_player`. Each input the room's sources use is listed with a guess at
+New receiver? In Media & remotes, pick it in the **Receiver** dropdown. Each input the room's sources use is listed with a guess at
 the new receiver's name for it (SAT → CBL/SAT, GAME → Game, STRM → Media
-Player, DVD → DVD or Blu-ray); fix any that are wrong, then **Swap**. Every
+Player, DVD → DVD or Blu-ray); fix any that are wrong, then **Switch**. Every
 place the room named the old receiver moves to the new one — the room's
 receiver, the source select, live_from, each screen's volume, a source's own
 volume — and any dB ends set by hand for the old receiver are cleared so the
@@ -1790,4 +1789,4 @@ In **Media & remotes**, each screen has **Wake over the network (MAC)**. **Find*
 
 ### Media & remotes, laid out
 
-Top to bottom: **Receiver** (one field - it's also where the live source is read from) and its switches, then **Screens**, then **Sources**. Each screen folds into **Turning it on** (MAC, Harmony fallback), **Sound** and **More**; each source into **Remote & player** and **More**. A dot on a fold means something in it is set. Everything an unusual room needs - reading the source from a matrix, Basic TV only, when the remotes show, remotes outside the picker - is under **More settings** at the bottom. **Swap the receiver** is its own fold.
+Top to bottom: **Receiver** (one field - it's also where the live source is read from) and its switches, then **Screens**, then **Sources**. Each screen folds into **Turning it on** (MAC, Harmony fallback), **Sound** and **More**; each source into **Remote & player** and **More**. A dot on a fold means something in it is set. Everything an unusual room needs - reading the source from a matrix, Basic TV only, when the remotes show, remotes outside the picker - is under **More settings** at the bottom. **Receiver** is a dropdown of the receivers Home Assistant has; picking a different one shows each input the sources use next to the new receiver's list (guessed, changeable) and swaps the room over when you press **Switch**.
