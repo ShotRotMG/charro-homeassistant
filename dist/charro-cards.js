@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.184.0";
+const VERSION = "5.185.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -4250,10 +4250,18 @@ function roomChips(r, hass) {
     const p = r.projector_entity && hass.states[r.projector_entity];
     return !!p && !["off", "unavailable", "unknown"].includes(p.state);
   })();
+  /* Same for a television: while it is on, it is the chip, and the
+   * receiver feeding it would only say so again. The receiver shows on
+   * its own when the TV is off - music through it, say. */
+  const tvLit = (() => {
+    const t = roomTv(r);
+    const s = t && hass.states[t];
+    return !!s && !["off", "standby", "unavailable", "unknown"].includes(s.state);
+  })();
   const sv = screenVars(r);
   for (const key of ["tv_entity", "projector_entity", "receiver_entity"]) {
     const { icon, col, label } = chipLook(key, r);
-    if (key === "receiver_entity" && (projLit || sv.receiver_in_screen)) continue;
+    if (key === "receiver_entity" && (projLit || tvLit || sv.receiver_in_screen)) continue;
     const id = key === "tv_entity" ? roomTv(r) : r[key];
     const st = id && hass.states[id];
     /* The projector keeps its chip when it is off, in the off grey, and a

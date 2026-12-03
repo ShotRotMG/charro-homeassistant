@@ -158,8 +158,11 @@ console.log("\n-- every chip, a room with one of everything --");
 const all = sweep("everything on");
 /* and the sweep is only worth anything if it is actually seeing chips */
 ok(all.tile.size >= 13, `the tile drew ${all.tile.size} chips, so the sweep saw the row`);
+/* the receiver stands down while the TV is on, so it is looked for with the TV off */
+const tvOff = sweep("tv off", (st) => { const t = T.roomTv(SINK.room); if (st[t]) st[t].state = "off"; });
 for (const k of Object.values(T.TILE_CHIPS))
-  ok(all.tile.has(k), `${k} is drawn by a room that has one`);
+  ok((k === "receiver_entity" ? tvOff : all).tile.has(k), `${k} is drawn by a room that has one`);
+ok(!all.tile.has("receiver_entity"), "with the TV on, the receiver's chip stands down");
 
 sweep("projector on", (st) => { st["switch.proj"] = { state: "on", attributes: {} }; });
 sweep("music stopped", (st) => { st["media_player.ma"].state = "idle"; });

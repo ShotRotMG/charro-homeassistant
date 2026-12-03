@@ -357,7 +357,7 @@
             ],
             "receiver": [
               {
-                "display": "[[[\n  const c = variables.chips.receiver || {};\n  if (!(!!variables.receiver_entity)) return 'none';\n  if (c.show === 'never') return 'none';\n  /* part of the projector's screen chip now */\n  if (variables.receiver_in_screen) return 'none';\n  const pj = variables.projector_entity; const pjs = pj && states[pj] && states[pj].state; if (pjs && !['off','unavailable','unknown'].includes(pjs)) return 'none';\n  if (c.show === 'always') return 'flex';\n  return (!['off','unavailable','unknown','standby','idle'].includes(states[variables.receiver_entity]?.state)) ? 'flex' : 'none';\n]]]\n"
+                "display": "[[[\n  const c = variables.chips.receiver || {};\n  if (!(!!variables.receiver_entity)) return 'none';\n  if (c.show === 'never') return 'none';\n  /* part of the projector's screen chip now */\n  if (variables.receiver_in_screen) return 'none';\n  const pj = variables.projector_entity; const pjs = pj && states[pj] && states[pj].state; if (pjs && !['off','unavailable','unknown'].includes(pjs)) return 'none';\n  /* the TV is the chip while it is on; the receiver only when it is off */\n  const tv = variables.tv_entity; const tvs = tv && states[tv] && states[tv].state; if (tvs && !['off','standby','unavailable','unknown'].includes(tvs)) return 'none';\n  if (c.show === 'always') return 'flex';\n  return (!['off','unavailable','unknown','standby','idle'].includes(states[variables.receiver_entity]?.state)) ? 'flex' : 'none';\n]]]\n"
               },
               {
                 "align-items": "center"
