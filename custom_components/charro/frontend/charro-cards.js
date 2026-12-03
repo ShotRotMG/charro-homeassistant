@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.185.0";
+const VERSION = "5.186.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -6533,6 +6533,22 @@ const VIDEO_CSS = `
 .vrxcap{ font-size:11.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--secondary-text-color);
   margin:8px 2px 4px; }
 .vrxrow{ flex-wrap:wrap; }
+.vrxdrop{ margin-top:8px; }
+.vrxdd{ width:100%; display:flex; align-items:center; gap:10px; cursor:pointer; font:inherit;
+  color:inherit; text-align:left; padding:9px 12px; border-radius:14px;
+  border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.08); }
+.vrxdd ha-icon{ --mdc-icon-size:20px; color:var(--secondary-text-color); flex:none; }
+.vrxdd .l{ flex:1; font-size:13.5px; font-weight:600; }
+.vrxdd .c{ font-size:13.5px; color:var(--secondary-text-color); }
+.vrxdrop.open .vrxdd{ border-color:var(--primary-color); }
+.vrxdl{ margin-top:6px; max-height:240px; overflow:auto; padding:4px; border-radius:12px;
+  border:1px solid var(--divider-color, rgba(255,255,255,.12)); background:rgba(127,127,127,.08); }
+.vrxdi{ width:100%; display:flex; align-items:center; cursor:pointer; font:inherit; font-size:14px;
+  color:inherit; background:none; border:none; border-radius:8px; padding:8px 10px; text-align:left; }
+.vrxdi span{ flex:1; }
+.vrxdi ha-icon{ --mdc-icon-size:16px; visibility:hidden; color:var(--primary-color); }
+.vrxdi.cur ha-icon{ visibility:visible; }
+.vrxdi:hover{ background:rgba(127,127,127,.18); }
 .vrxpad{ display:grid; grid-template-columns:repeat(3, 52px); gap:8px; justify-content:center; margin:6px 0 4px; }
 .vrxk{ width:52px; height:44px; border-radius:12px; cursor:pointer; color:var(--primary-text-color);
   border:1px solid var(--divider-color, rgba(127,127,127,.25)); background:rgba(127,127,127,.10);
@@ -7436,19 +7452,39 @@ class CharroVideoCard extends HTMLElement {
         p.addEventListener("click", () => call("media_player", "turn_on"));
         const r = el("div", "vrow"); r.appendChild(p); box.appendChild(r);
       } else {
-        const chips = (label, list, cur, pick) => {
+        /* Dropdowns of our own - a native one is drawn light on a dark
+         * theme - so twenty listening modes are one line, not a wall. */
+        const drop = (key, ic, label, list, cur, pick) => {
           if (!list || !list.length) return;
-          box.appendChild(el("div", "vrxcap", label));
-          const r = el("div", "vrow vrxrow");
-          for (const x of list) {
-            const b = el("button", "vchip" + (x === cur ? " sel" : ""), x);
-            b.addEventListener("click", () => pick(x));
-            r.appendChild(b);
+          const w = el("div", "vrxdrop" + (this._rxDrop === key ? " open" : ""));
+          const b = el("button", "vrxdd");
+          b.append(icon(ic), el("span", "l", label), el("span", "c", cur || "\u2014"), icon("mdi:chevron-down"));
+          b.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            this._rxDrop = this._rxDrop === key ? null : key;
+            this._render();
+          });
+          w.appendChild(b);
+          if (this._rxDrop === key) {
+            const l = el("div", "vrxdl");
+            for (const x of list) {
+              const o = el("button", "vrxdi" + (x === cur ? " cur" : ""));
+              o.append(el("span", "", x), icon("mdi:check"));
+              o.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                this._rxDrop = null;
+                pick(x);
+                this._render();
+              });
+              l.appendChild(o);
+            }
+            w.appendChild(l);
           }
-          box.appendChild(r);
+          box.appendChild(w);
         };
-        chips("Input", a.source_list, a.source, (x) => call("media_player", "select_source", { source: x }));
-        chips("Listening mode", a.sound_mode_list, a.sound_mode,
+        drop("in", "mdi:import", "Input", a.source_list, a.source,
+          (x) => call("media_player", "select_source", { source: x }));
+        drop("mode", "mdi:surround-sound", "Listening mode", a.sound_mode_list, a.sound_mode,
           (x) => call("media_player", "select_sound_mode", { sound_mode: x }));
 
         /* The menu: Denon's own codes over the network, or a Harmony hub. */
