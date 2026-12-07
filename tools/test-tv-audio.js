@@ -98,6 +98,22 @@ eq(T.tvAudioGuess(["SAT"]), "", "none when there isn't one");
   await c._pickSource("Screen");
   eq(calls.filter((x) => x[0] === "select_source"), [["select_source", { source: "TV Audio" }, RX]], "Screen puts the Denon on TV Audio");
 }
+
+// receiver off, TV on: the TV's own remote, not Off
+{
+  const RX = "media_player.denon", TV = "media_player.lg";
+  const v = { source_from: RX, displays: [{ name: "TV", screen: TV }],
+    sources: { Screen: { view_only: true, live_input: "TV Audio", media_player: TV },
+      "YouTube TV": { input: "TV Audio", app: "YouTube TV", media_player: TV }, Dish: { input: "DISH Joey" } } };
+  const c = Object.create(T.CharroVideoCard.prototype);
+  c._v = v; c._config = { video: v };
+  c._hass = { states: { [RX]: { state: "off", attributes: {} }, [TV]: { state: "paused", attributes: { source: "YouTube TV" } } } };
+  eq(c._sourceOf(v.displays[0]), "YouTube TV", "receiver off, TV in YouTube TV: the YouTube TV remote");
+  c._hass.states[TV].attributes.source = "Netflix";
+  eq(c._sourceOf(v.displays[0]), "Screen", "in another app: the TV's own remote");
+  c._hass.states[TV].state = "off";
+  eq(c._sourceOf(v.displays[0]), "Off", "both off: Off");
+}
   console.log(fails ? `\n${fails} FAILED` : "\nall passed");
   process.exit(fails ? 1 : 0);
 })();

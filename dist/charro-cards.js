@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.202.0";
+const VERSION = "5.203.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -7549,6 +7549,18 @@ class CharroVideoCard extends HTMLElement {
     return hits.length ? appPick(hits, this._v.sources || {}, this._tvApp(d)) : null;
   }
 
+  /* The source for what the TV is doing by itself: the one whose app it
+   * is on, else the view-only one for its own apps. "" when neither. */
+  _tvOwn(d) {
+    const all = this._v.sources || {};
+    const app = this._tvApp(d);
+    const tv = screenTv(d);
+    const byApp = Object.keys(all).find((k) => all[k] && all[k].app && all[k].app === app);
+    if (byApp) return byApp;
+    return Object.keys(all).find((k) => all[k] && all[k].view_only
+      && (!all[k].media_player || all[k].media_player === tv)) || "";
+  }
+
   /* The app the TV says it is on (an LG reports YouTube TV, Netflix...). */
   _tvApp(d) {
     const tv = screenTv(d);
@@ -7567,6 +7579,14 @@ class CharroVideoCard extends HTMLElement {
   _sourceOf(d) {
     const cur = this._liveInput(d);
     const told = this._reported(d);
+    /* The receiver is off but the TV is on - playing its own apps through
+     * its own speakers, or waiting for the receiver to wake. That is the
+     * TV's remote, not "Off": the source for the app it is on, else the
+     * TV's own-apps source. */
+    if (cur !== null && cur === (this._v.off_option || "Off") && this._isLive(d)) {
+      const own = this._tvOwn(d);
+      if (own) return own;
+    }
     if (cur !== null) {
       const ov = this._view;
       if (ov) {
