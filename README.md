@@ -1810,3 +1810,7 @@ A source can **open an app on the TV** (Media & remotes → the source → *Open
 ### Charro remote layouts
 
 **Charro Config → Remotes → Charro remote** has a layout per kind of device (LG webOS, Android TV, Harmony, Xbox, Apple TV). Drag buttons between rows, or from **Available** onto a row or **New row** (or tap one to add it to the end); × takes one off. **+ Your own button** adds a button with a name, an icon and any actions. For Harmony, each device can have its own command per button, picked from the hub's own list. A live preview sits underneath; **Save** writes it to the house settings.
+
+### House-wide defaults
+
+**Charro Config → Settings → Defaults for every room**: **Light cards** (Mushroom, Tile, Hue-style or Colour) and **TV remotes** (Classic or Charro) for the whole house. A light or room set to **House default** follows them; one with its own choice keeps it.

@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.203.0";
+const VERSION = "5.204.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -341,6 +341,19 @@ function wsRetryable(err) {
   return WS_WAIT.test(String((err && (err.code || err.message)) || err));
 }
 
+/* The house settings as last loaded, for the few places that draw
+ * synchronously from a room (a light's card, which remote a room uses). */
+let HOUSE_NOW = {};
+/* Which remote a room or a screen ends up with: its own choice, else the
+ * house's, else the classic card. "classic" on a room overrides a house
+ * set to Charro. */
+function remoteStyleFor(own) {
+  if (own === "classic") return "classic";
+  return own || HOUSE_NOW.remote_style || "classic";
+}
+const REMOTE_STYLES = [["", "House default"], ["classic", "Classic (universal remote card)"],
+  ["charro", "Charro remote (D-pad or swipe)"]];
+
 async function fetchAll(hass) {
   let wait = 500;
   for (let n = 0; ; n++) {
@@ -356,6 +369,7 @@ async function fetchAll(hass) {
        * which is most of why saving chips looked broken. Spreading means
        * the next key added to the payload cannot go the same way. */
       const out = { ...(d || {}) };
+      HOUSE_NOW = (out.house && typeof out.house === "object") ? out.house : {};
       for (const k of ["rooms", "remotes", "notify", "chips", "house"])
         /* an array is typeof "object" and would survive a looser check,
          * then read as a dict with no keys everywhere downstream */
@@ -646,8 +660,10 @@ function lightCard(l, noDim, fans) {
   const domain = String(id || "").split(".")[0];
   // an explicit colour on the entry wins; otherwise fans go green
   const color = o.color || ((fans && fans.has(id)) ? FAN_COLOR : null);
+  // the light's own choice, else the house's
+  const render = o.render || HOUSE_NOW.light_render || "mushroom";
 
-  if (o.render === "tile") {
+  if (render === "tile") {
     const card = { type: "tile", entity: id, vertical: false };
     if (color) card.color = color;
     if (o.name) card.name = o.name;
@@ -657,13 +673,13 @@ function lightCard(l, noDim, fans) {
     if (dims && feat) { card.features_position = "bottom"; card.features = [{ type: feat }]; }
     return card;
   }
-  if (o.render === "color" && domain === "light") {
+  if (render === "color" && domain === "light") {
     const card = { type: "custom:charro-color-light-card", entity: id };
     if (o.name) card.name = o.name;
     if (o.icon) card.icon = o.icon;
     return card;
   }
-  if (o.render === "hue" && domain === "light") {
+  if (render === "hue" && domain === "light") {
     const card = { type: "custom:hue-like-light-card", entities: [id] };
     if (o.name) card.title = o.name;
     if (o.icon) card.icon = o.icon;
@@ -1112,7 +1128,7 @@ function remoteCards(r, templates) {
       continue;
     }
     const spec = harmonyAlias(spec0);
-    const charro = r.remote_style === "charro" || (r.video && r.video.remote_style === "charro");
+    const charro = remoteStyleFor(r.remote_style || (r.video && r.video.remote_style)) === "charro";
     const card = charro ? { type: "custom:charro-remote-card", spec: spec0, tpl }
       : pruneTemplate(retargetVolume(fillTemplate(clone(tpl), spec), spec));
     const watch = remoteWatch(spec);
@@ -8553,7 +8569,7 @@ class CharroVideoCard extends HTMLElement {
     }
     /* The Charro remote, for a room that has switched to it. A source it
      * can't place a driver for falls through to the old card. */
-    if (this._v.remote_style === "charro") {
+    if (remoteStyleFor(this._v.remote_style) === "charro") {
       const t = rmTarget(spec, h, d, this._templates[spec.use], useNet, net);
       if (t) {
         const house = await (this._houseP || (this._houseP = Promise.resolve(loadHouse(h)).catch(() => ({}))));
@@ -13071,15 +13087,15 @@ const LayoutUI = {
         });
 
         const rend = document.createElement("select");
-        for (const [v, label] of Object.entries(RENDER_KINDS)) {
+        for (const [v, label] of [["", "House default"]].concat(Object.entries(RENDER_KINDS))) {
           const op = document.createElement("option");
           op.value = v; op.textContent = label;
-          op.selected = (o_render(it) === v);
+          op.selected = ((it.render || "") === v);
           rend.appendChild(op);
         }
         rend.title = "How this light is drawn";
         rend.addEventListener("change", () => {
-          if (rend.value === "mushroom") delete it.render; else it.render = rend.value;
+          if (!rend.value) delete it.render; else it.render = rend.value;
           this._lbChanged();
         });
 
@@ -17191,7 +17207,7 @@ class CharroRoomsEditor extends HTMLElement {
     }
 
     more.appendChild(this._fields(changed).sel("Remote", v.remote_style || "",
-      [["", "Classic (universal remote card)"], ["charro", "Charro remote (D-pad or swipe)"]],
+      REMOTE_STYLES,
       (x) => { if (x) v.remote_style = x; else delete v.remote_style; },
       "The Charro remote is built for phones: a D-pad or a swipe pad, volume to the receiver, numbers folded away."));
     more.appendChild(this._fields(changed).sel("Show the sources and remotes when",
@@ -17987,7 +18003,7 @@ class CharroRoomsEditor extends HTMLElement {
     box.appendChild(cap);
     if ((this._room.remotes || []).length && !this._room.video) {
       box.appendChild(this._fields(() => { this._renderVideo(); this._renderPreview(); }).sel("Remote",
-        this._room.remote_style || "", [["", "Classic (universal remote card)"], ["charro", "Charro remote (D-pad or swipe)"]],
+        this._room.remote_style || "", REMOTE_STYLES,
         (x) => { if (x) this._room.remote_style = x; else delete this._room.remote_style; }));
     }
     this._remotesInto(box);
@@ -18107,10 +18123,10 @@ class CharroRoomsEditor extends HTMLElement {
       ic.value = obj.icon || ""; ic.placeholder = "mdi:…";
       const trd = document.createElement("td");
       const rsel = document.createElement("select");
-      for (const [v, lab] of Object.entries(RENDER_KINDS)) {
+      for (const [v, lab] of [["", "House default"]].concat(Object.entries(RENDER_KINDS))) {
         const op = document.createElement("option");
         op.value = v; op.textContent = lab;
-        if (o_render(obj) === v) op.selected = true;
+        if ((obj.render || "") === v) op.selected = true;
         rsel.appendChild(op);
       }
       const td = document.createElement("td");
@@ -18128,7 +18144,7 @@ class CharroRoomsEditor extends HTMLElement {
         if (ic.value.trim()) next.icon = ic.value.trim();
         if (!sw.checked) next.dim = false;
         if (!cw.checked) next.count = false;
-        if (rsel.value !== "mushroom") next.render = rsel.value;
+        if (rsel.value) next.render = rsel.value;
         const arr = this._room[list];
         const i = arr.findIndex((x) => lightId(x) === id);
         arr[i] = Object.keys(next).length > 1 ? next : id;
@@ -18938,6 +18954,26 @@ class CharroHouseEditor extends HTMLElement {
       + "bar. Blank is 150. Larger screens open pop-ups in the middle and are unaffected.";
     pb.appendChild(ph);
     root.appendChild(pb);
+
+    /* House-wide defaults: how lights are drawn and which TV remote is
+     * used, wherever a light or a room hasn't chosen for itself. */
+    const capD = document.createElement("div");
+    capD.className = "vcap"; capD.textContent = "Defaults for every room";
+    root.appendChild(capD);
+    const db = document.createElement("div"); db.className = "vrowbox";
+    db.appendChild(f.sel("Light cards", this._cfg.light_render || "",
+      [["", `${RENDER_KINDS.mushroom} (built-in)`]].concat(Object.entries(RENDER_KINDS).filter(([k]) => k !== "mushroom")),
+      set("light_render")));
+    db.appendChild(f.sel("TV remotes", this._cfg.remote_style || "",
+      [["", "Classic (universal remote card)"], ["charro", "Charro remote (D-pad or swipe)"]],
+      set("remote_style")));
+    const dh = document.createElement("div");
+    dh.className = "vhelp";
+    dh.textContent = "Every light and every room that is set to \u201cHouse default\u201d follows these. "
+      + "A light or a room with its own choice keeps it - pick House default on it to follow this again. "
+      + "Colour only applies to lights that do colour; the rest stay as they are.";
+    db.appendChild(dh);
+    root.appendChild(db);
 
     /* Music Assistant's address, for every Music Assistant card that
      * doesn't name its own. */
