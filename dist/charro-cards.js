@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.204.0";
+const VERSION = "5.205.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -7571,10 +7571,29 @@ class CharroVideoCard extends HTMLElement {
     const all = this._v.sources || {};
     const app = this._tvApp(d);
     const tv = screenTv(d);
+    /* On the receiver's own input, the TV can't say what's playing and the
+     * receiver isn't saying either - it dropped off the network, say. The
+     * last source picked here is the best answer there is. */
+    const tst = tv && this._hass.states[tv];
+    const onRx = app && app === tvInputFor(d, (tst && tst.attributes && tst.attributes.source_list) || []);
+    if (onRx) {
+      const k = this._lastPick();
+      if (k && all[k] && !all[k].view_only && !all[k].app) return k;
+    }
     const byApp = Object.keys(all).find((k) => all[k] && all[k].app && all[k].app === app);
     if (byApp) return byApp;
     return Object.keys(all).find((k) => all[k] && all[k].view_only
       && (!all[k].media_player || all[k].media_player === tv)) || "";
+  }
+
+  /* The last source picked in this room, remembered per browser. */
+  _lastPick(key) {
+    const k = "charro-picked:" + ((this._config && this._config.room) || "");
+    try {
+      if (key !== undefined) { localStorage.setItem(k, key); this._picked = key; }
+      if (this._picked === undefined) this._picked = localStorage.getItem(k) || "";
+    } catch (e) { if (key !== undefined) this._picked = key; }
+    return this._picked || "";
   }
 
   /* The app the TV says it is on (an LG reports YouTube TV, Netflix...). */
@@ -7893,6 +7912,7 @@ class CharroVideoCard extends HTMLElement {
     }
 
     this._view = null;                // a real pick ends any view override
+    this._lastPick(key);
     await runActions(this._hass, spec.do);
     const sf = this._sourceFrom(d);
     /* The option to set: `input` when the source names one, and otherwise

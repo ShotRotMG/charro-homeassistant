@@ -114,6 +114,21 @@ eq(T.tvAudioGuess(["SAT"]), "", "none when there isn't one");
   c._hass.states[TV].state = "off";
   eq(c._sourceOf(v.displays[0]), "Off", "both off: Off");
 }
+
+// receiver not reporting, TV on its input: the last source picked
+{
+  const RX = "media_player.denon", TV = "media_player.lg";
+  const v = { source_from: RX, displays: [{ name: "TV", screen: TV }],
+    sources: { Screen: { view_only: true, live_input: "TV Audio", media_player: TV }, Dish: { input: "DISH Joey" } } };
+  const c = Object.create(T.CharroVideoCard.prototype);
+  c._v = v; c._config = { video: v, room: "master" };
+  c._hass = { states: { [RX]: { state: "off", attributes: {} },
+    [TV]: { state: "on", attributes: { source: "AVR-X1700H", source_list: ["AVR-X1700H", "YouTube TV"] } } } };
+  c._picked = "Dish";
+  eq(c._sourceOf(v.displays[0]), "Dish", "the Denon gone quiet, TV on its input: the Dish remote, as last picked");
+  c._hass.states[TV].attributes.source = "Netflix";
+  eq(c._sourceOf(v.displays[0]), "Screen", "TV in an app: the TV's own remote");
+}
   console.log(fails ? `\n${fails} FAILED` : "\nall passed");
   process.exit(fails ? 1 : 0);
 })();
