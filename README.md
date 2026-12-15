@@ -1823,3 +1823,5 @@ Charro can feed the Home Assistant iPhone app's **Custom** widget. `_widgets.jso
 - a **control** slot is `switch.charro_<set>_<slot>`: on or off with its target, and a tap toggles that target (a garage opens and closes, a scene runs) or runs the slot's own actions.
 
 On each phone, once: add a Custom widget and pick the set's slots. Everything about a slot after that - its words, icon and what a tap does - is changed in Charro and reaches every phone. A slot marked **push** asks the set's people's iPhones to refresh their widgets when it changes (the app's silent `update_widgets` command, at most once a minute per set; iOS allows roughly 40-70 a day).
+
+**Charro Config → Widgets** builds them: **+ Set** (Dad, Javon, House), tick whose iPhones it refreshes, then **+ Slot**. An info slot shows *an entity's state*, *a room's summary* (TV and source, lights on, what's open) or *your own template*, with a live preview rendered by Home Assistant. A control slot toggles an entity (a garage, a light, a scene) or runs any actions. Save makes, changes or removes the entities.

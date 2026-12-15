@@ -23,7 +23,7 @@
  *   template_url: /local/cards/room-card.json
  */
 
-const VERSION = "5.206.0";
+const VERSION = "5.207.0";
 console.info(
   `%c CHARRO CARDS %c ${VERSION} `,
   "color:#fff;background:#4caf50;font-weight:700",
@@ -266,6 +266,7 @@ const INTERNAL_TAGS = {
   "charro-chips-editor": "the Chips tab of Charro Config",
   "charro-house-editor": "the Settings tab of Charro Config",
   "charro-paste-editor": "the Paste tab of Charro Config",
+  "charro-widgets-editor": "the Widgets tab of Charro Config",
   "charro-remote-layout-editor": "the Charro remote layouts, in the Remotes tab",
   "charro-remote-card": "a room's plain remote drawn as the Charro remote",
   "charro-people-editor": "the People tab of Charro Config",
@@ -20203,6 +20204,7 @@ const CONFIG_TABS = [
   ["chips", "Chips"],
   ["people", "People"],
   ["settings", "Settings"],
+  ["widgets", "Widgets"],
   ["paste", "Paste"],
   ["unifi", "UniFi"],
 ];
@@ -20296,7 +20298,7 @@ class CharroConfigPanel extends HTMLElement {
 
   /* Rooms and Remotes are the same element, so they are the same pane. */
   _paneKey(tab) {
-    return ["unifi", "chips", "settings", "people", "paste"].includes(tab)
+    return ["unifi", "chips", "settings", "people", "paste", "widgets"].includes(tab)
       ? tab : "editor";
   }
 
@@ -20325,6 +20327,9 @@ class CharroConfigPanel extends HTMLElement {
     } else if (key === "settings") {
       el = document.createElement("charro-house-editor");
       el.setConfig({ type: "custom:charro-house-editor" });
+    } else if (key === "widgets") {
+      el = document.createElement("charro-widgets-editor");
+      el.setConfig({ type: "custom:charro-widgets-editor" });
     } else if (key === "paste") {
       el = document.createElement("charro-paste-editor");
       el.setConfig({ type: "custom:charro-paste-editor" });
@@ -20360,7 +20365,7 @@ class CharroConfigPanel extends HTMLElement {
     /* The notifications editor saves explicitly, so leaving it is the one
      * place in here that can lose work. */
     /* Two tabs save explicitly, so leaving either can lose work. */
-    for (const k of ["people", "chips", "settings"]) {
+    for (const k of ["people", "chips", "settings", "widgets"]) {
       if (this._tab !== k || tab === k) continue;
       // People's unsaved work is its notification settings
       const ed = this._els && this._els[k === "people" ? "notify" : k];
@@ -20701,6 +20706,287 @@ class CharroPasteEditor extends HTMLElement {
   }
 }
 def("charro-paste-editor", CharroPasteEditor);
+
+/* ===================================================== WIDGETS EDITOR == */
+/*
+ * Charro Config -> Widgets. Sets of slots for the Home Assistant app's
+ * Custom widget; the integration turns each slot into a live entity (see
+ * widgets.py). Info slots say a line of text; control slots show a
+ * target's on/off and act on a tap. A preview renders each line as the
+ * server will. Saved to _widgets.json.
+ */
+const WG_TARGETS = ["light", "switch", "cover", "lock", "scene", "script", "fan", "media_player",
+  "button", "input_boolean", "climate"];
+const wgQ = (s) => JSON.stringify(s).replace(/"/g, "'");
+
+/* A line of text for an entity, as a template. */
+function wgEntityTemplate(id) {
+  if (!id) return "";
+  const dom = id.split(".")[0];
+  const q = wgQ(id);
+  if (dom === "media_player")
+    return `{{ 'Off' if is_state(${q}, 'off') else (state_attr(${q}, 'source') or states(${q}) | capitalize) }}`;
+  if (dom === "climate")
+    return `{{ state_attr(${q}, 'current_temperature') }}° · {{ states(${q}) | capitalize }}`;
+  if (dom === "cover")
+    return `{{ states(${q}) | capitalize }}{% if is_state(${q}, 'open') %} · {{ relative_time(states[${q}].last_changed) }}{% endif %}`;
+  return `{{ states(${q}) }}{% set u = state_attr(${q}, 'unit_of_measurement') %}{{ ' ' ~ u if u else '' }}`;
+}
+
+/* A room's summary as a template: its TV and source, lights on, what's open. */
+function wgRoomTemplate(r) {
+  if (!r) return "";
+  const out = ["{% set ns = namespace(p=[]) %}"];
+  const tv = roomTv(r);
+  if (tv)
+    out.push(`{% if states(${wgQ(tv)}) not in ['off', 'standby', 'unavailable', 'unknown'] %}`
+      + `{% set ns.p = ns.p + ['TV ' ~ (state_attr(${wgQ(tv)}, 'source') or 'on')] %}{% endif %}`);
+  const lights = lightIds(r.light_entities || []);
+  if (lights.length)
+    out.push(`{% set n = ${wgQ(lights)} | select('is_state', 'on') | list | count %}`
+      + `{% if n %}{% set ns.p = ns.p + [n ~ ' light' ~ ('s' if n > 1 else '')] %}{% endif %}`);
+  const doors = (r.alert_sensors || []).map((x) => (typeof x === "string" ? x : x && x.entity)).filter(Boolean);
+  if (doors.length)
+    out.push(`{% set o = ${wgQ(doors)} | select('is_state', 'on') | list | count %}`
+      + `{% if o %}{% set ns.p = ns.p + [o ~ ' open'] %}{% endif %}`);
+  out.push("{{ ns.p | join(' · ') if ns.p else 'All quiet' }}");
+  return out.join("");
+}
+
+const WG_CSS = `
+.wg{ padding:12px 16px; display:flex; flex-direction:column; gap:12px; }
+.wg .sets{ display:flex; gap:6px; flex-wrap:wrap; }
+.wg .sets button{ font:inherit; padding:6px 12px; border-radius:999px; cursor:pointer; color:inherit;
+  border:1px solid var(--divider-color); background:none; }
+.wg .sets button.on{ background:var(--primary-color); color:var(--text-primary-color, #fff); border-color:transparent; }
+.wg .slot{ border:1px solid var(--divider-color); border-radius:12px; padding:10px; display:flex; flex-direction:column; gap:8px; }
+.wg .slothd{ display:flex; gap:6px; align-items:center; }
+.wg .slothd .n{ flex:1; font-weight:600; }
+.wg .slothd button, .wg .bar button{ font:inherit; padding:4px 10px; border-radius:8px; cursor:pointer; color:inherit;
+  border:1px solid var(--divider-color); background:rgba(127,127,127,.08); }
+.wg .bar{ display:flex; gap:8px; flex-wrap:wrap; }
+.wg .bar .primary{ background:var(--primary-color); color:var(--text-primary-color, #fff); border-color:transparent; }
+.wg .prev{ font-size:13px; padding:6px 10px; border-radius:8px; background:rgba(127,127,127,.1); }
+.wg .prev b{ font-weight:600; }
+.wg textarea{ width:100%; min-height:70px; box-sizing:border-box; font:12px/1.4 ui-monospace, Menlo, Consolas, monospace;
+  color:inherit; background:rgba(127,127,127,.1); border:1px solid var(--divider-color); border-radius:8px; padding:8px; }
+.wg .how{ font-size:13px; line-height:1.5; padding:10px 12px; border-radius:12px; background:rgba(127,127,127,.08); }
+.wg .people{ display:flex; gap:10px; flex-wrap:wrap; }
+`;
+
+class CharroWidgetsEditor extends HTMLElement {
+  setConfig(c) { this._config = c || {}; }
+  set hass(h) { const first = !this._hass; this._hass = h; if (first) this._load(); }
+
+  async _load() {
+    invalidateRooms();
+    let all = {};
+    try { all = await loadAll(this._hass); } catch (e) { /* empty */ }
+    this._rooms = all.rooms || {};
+    this._people = ((all.notify && all.notify.people) || []).filter((p) => p && (p.key || p.name));
+    this._cfg = JSON.parse(JSON.stringify(all.widgets || {}));
+    this._cfg.sets = this._cfg.sets || {};
+    this._orig = JSON.stringify(this._cfg);
+    this._set = this._set && this._cfg.sets[this._set] ? this._set : Object.keys(this._cfg.sets)[0] || "";
+    this._render();
+  }
+
+  dirtyCheck() {
+    if (JSON.stringify(this._cfg) === this._orig) return true;
+    return confirm("The widgets have unsaved changes. Leave and lose them?");
+  }
+
+  _say(m, cls) { if (this._st) { this._st.textContent = m; this._st.className = "status " + (cls || ""); } }
+
+  _unsubAll() {
+    for (const u of this._subs || []) Promise.resolve(u).then((f) => f && f()).catch(() => {});
+    this._subs = [];
+  }
+
+  /* The line a slot will say, rendered by Home Assistant itself. */
+  _preview(el, tpl) {
+    el.textContent = "…";
+    const conn = this._hass && this._hass.connection;
+    if (!conn || !conn.subscribeMessage || !tpl) { el.textContent = tpl ? "" : "—"; return; }
+    const p = conn.subscribeMessage((msg) => {
+      if (msg && "result" in msg) el.textContent = String(msg.result).trim() || "—";
+      else if (msg && msg.error) el.textContent = "Template error: " + msg.error;
+    }, { type: "render_template", template: tpl, strict: false, timeout: 3 })
+      .catch((e) => { el.textContent = "Template error: " + (e.message || e); });
+    (this._subs = this._subs || []).push(p);
+  }
+
+  _render() {
+    if (!this._cfg) return;
+    this._unsubAll();
+    const root = this.shadowRoot || this.attachShadow({ mode: "open" });
+    root.innerHTML = "";
+    const style = document.createElement("style");
+    style.textContent = RE_CSS + NT_CSS + WG_CSS;
+    const card = document.createElement("ha-card");
+    const box = document.createElement("div"); box.className = "wg";
+    const redraw = () => this._render();
+    const f = fieldKit(this._hass, redraw);
+
+    const how = document.createElement("div"); how.className = "how";
+    how.textContent = "Each slot becomes an entity. On each iPhone, once: Home Assistant app → long-press the "
+      + "Home Screen → + → Home Assistant → Custom → add the set's slots (sensor.charro_… and "
+      + "switch.charro_…). After that, everything you change here reaches every phone.";
+    box.appendChild(how);
+
+    const sets = document.createElement("div"); sets.className = "sets";
+    for (const k of Object.keys(this._cfg.sets)) {
+      const b = document.createElement("button");
+      b.textContent = this._cfg.sets[k].name || k;
+      if (k === this._set) b.classList.add("on");
+      b.addEventListener("click", () => { this._set = k; redraw(); });
+      sets.appendChild(b);
+    }
+    const add = document.createElement("button"); add.textContent = "+ Set";
+    add.addEventListener("click", () => {
+      const name = (prompt("Name of the set (Dad, Javon, House…)", "") || "").trim();
+      const key = slugify(name).replace(/-/g, "_");
+      if (!key) return;
+      if (!this._cfg.sets[key]) this._cfg.sets[key] = { name, people: [], slots: [] };
+      this._set = key; redraw();
+    });
+    sets.appendChild(add);
+    box.appendChild(sets);
+
+    const s = this._cfg.sets[this._set];
+    if (s) box.appendChild(this._setBox(s, f, redraw));
+
+    const bar = document.createElement("div"); bar.className = "bar";
+    const save = document.createElement("button"); save.className = "primary"; save.textContent = "Save";
+    save.disabled = JSON.stringify(this._cfg) === this._orig;
+    save.addEventListener("click", () => this._save());
+    const undo = document.createElement("button"); undo.textContent = "Undo changes";
+    undo.addEventListener("click", () => { this._cfg = JSON.parse(this._orig); redraw(); });
+    bar.append(save, undo);
+    box.appendChild(bar);
+    this._st = document.createElement("div"); this._st.className = "status";
+    box.appendChild(this._st);
+    card.appendChild(box);
+    root.append(style, card);
+  }
+
+  _setBox(s, f, redraw) {
+    const w = document.createElement("div");
+    w.style.display = "flex"; w.style.flexDirection = "column"; w.style.gap = "10px";
+    w.appendChild(f.text("Set name", s.name || "", (x) => { s.name = x || this._set; }));
+    if (this._people.length) {
+      const cap = document.createElement("div"); cap.className = "vhelp";
+      cap.textContent = "Whose iPhones refresh when a slot marked “refresh phones” changes:";
+      const ppl = document.createElement("div"); ppl.className = "people";
+      for (const p of this._people) {
+        const key = p.key || p.name;
+        ppl.appendChild(f.bool(p.name || key, (s.people || []).includes(key), (on) => {
+          s.people = (s.people || []).filter((x) => x !== key).concat(on ? [key] : []);
+        }));
+      }
+      w.append(cap, ppl);
+    }
+    (s.slots || []).forEach((slot, i) => w.appendChild(this._slotBox(s, slot, i, f, redraw)));
+    if ((s.slots || []).length < 20) {
+      const add = document.createElement("button"); add.textContent = "+ Slot";
+      add.addEventListener("click", () => {
+        s.slots = s.slots || [];
+        let n = s.slots.length + 1; while (s.slots.some((x) => x.id === "slot_" + n)) n++;
+        s.slots.push({ id: "slot_" + n, label: "Slot " + n, kind: "info", template: "" });
+        redraw();
+      });
+      w.appendChild(add);
+    }
+    const del = document.createElement("button"); del.textContent = `Delete the ${s.name || this._set} set`;
+    del.addEventListener("click", () => {
+      if (!confirm(`Delete the ${s.name || this._set} set and its slots? Phones lose those items once saved.`)) return;
+      delete this._cfg.sets[this._set];
+      this._set = Object.keys(this._cfg.sets)[0] || ""; redraw();
+    });
+    w.appendChild(del);
+    return w;
+  }
+
+  _slotBox(s, slot, i, f, redraw) {
+    const w = document.createElement("div"); w.className = "slot";
+    const hd = document.createElement("div"); hd.className = "slothd";
+    const n = document.createElement("span"); n.className = "n";
+    n.textContent = `${slot.label || slot.id}  ·  ${slot.kind === "control" ? "switch" : "sensor"}.charro_${this._set}_${slot.id}`;
+    const mv = (d) => { const j = i + d; if (j < 0 || j >= s.slots.length) return;
+      [s.slots[i], s.slots[j]] = [s.slots[j], s.slots[i]]; redraw(); };
+    const up = document.createElement("button"); up.textContent = "↑"; up.addEventListener("click", () => mv(-1));
+    const dn = document.createElement("button"); dn.textContent = "↓"; dn.addEventListener("click", () => mv(1));
+    const x = document.createElement("button"); x.textContent = "×";
+    x.addEventListener("click", () => { s.slots.splice(i, 1); redraw(); });
+    hd.append(n, up, dn, x);
+    w.appendChild(hd);
+    w.appendChild(f.text("Name on the widget", slot.label || "", (v) => { slot.label = v || slot.id; }));
+    w.appendChild(f.sel("Kind", slot.kind || "info", [["info", "Info — a line of text"],
+      ["control", "Control — tap to act"]], (v) => { slot.kind = v; }));
+    if (slot.kind === "control") {
+      w.appendChild(f.ent("Tapping it toggles", slot.target || "", WG_TARGETS, (v) => {
+        if (v) slot.target = v; else delete slot.target; }, "cover.west_garage"));
+      w.appendChild(f.icon("Icon", slot.icon || "", (v) => { if (v) slot.icon = v; else delete slot.icon; }));
+      w.appendChild(f.icon("Icon while on", slot.icon_on || "", (v) => { if (v) slot.icon_on = v; else delete slot.icon_on; }));
+      if (customElements.get("ha-selector")) {
+        const cap = document.createElement("div"); cap.className = "vhelp";
+        cap.textContent = "Or what a tap runs instead (a scene, several things, a notification):";
+        const sel = document.createElement("ha-selector");
+        sel.hass = this._hass; sel.selector = { action: {} }; sel.value = slot.actions || [];
+        sel.addEventListener("value-changed", (ev) => {
+          ev.stopPropagation();
+          const v = ev.detail && ev.detail.value;
+          if (v && v.length) slot.actions = v; else delete slot.actions;
+        });
+        w.append(cap, sel);
+      }
+    } else {
+      const mode = slot._mode || (slot.template ? "custom" : "entity");
+      w.appendChild(f.sel("Shows", mode, [["entity", "An entity's state"], ["room", "A room's summary"],
+        ["custom", "My own template"]], (v) => { slot._mode = v; }));
+      if (mode === "entity") {
+        w.appendChild(f.ent("Entity", slot._entity || "", [], (v) => {
+          slot._entity = v; slot.template = wgEntityTemplate(v); }, "media_player.master_tv"));
+      } else if (mode === "room") {
+        const keys = Object.keys(this._rooms).sort();
+        w.appendChild(f.sel("Room", slot._room || "", [["", "— pick —"]].concat(keys.map((k) =>
+          [k, this._rooms[k].room_name || k])), (v) => {
+          slot._room = v; slot.template = wgRoomTemplate(this._rooms[v]); }));
+      }
+      const ta = document.createElement("textarea");
+      ta.value = slot.template || ""; ta.spellcheck = false;
+      ta.placeholder = "{{ states('sensor.pool_temperature') }}°";
+      ta.hidden = mode !== "custom";
+      ta.addEventListener("change", () => { slot.template = ta.value; redraw(); });
+      w.appendChild(ta);
+      w.appendChild(f.icon("Icon", slot.icon || "", (v) => { if (v) slot.icon = v; else delete slot.icon; }));
+      const pv = document.createElement("div"); pv.className = "prev";
+      const b = document.createElement("b"); b.textContent = (slot.label || slot.id) + ": ";
+      const t = document.createElement("span");
+      pv.append(b, t);
+      w.appendChild(pv);
+      this._preview(t, slot.template);
+    }
+    w.appendChild(f.bool("Refresh phones when this changes", !!slot.push, (v) => {
+      if (v) slot.push = true; else delete slot.push; }));
+    return w;
+  }
+
+  async _save() {
+    try {
+      // _mode, _room and _entity stay: the editor reopens a slot as it was built
+      const r = await this._hass.callWS({ type: "charro/save_widgets", config: this._cfg });
+      invalidateRooms();
+      this._orig = JSON.stringify(this._cfg);
+      this._render();
+      const ents = (r && r.entities) || [];
+      this._say(`Saved. ${ents.length} slot entit${ents.length === 1 ? "y" : "ies"} live; phones were asked to refresh.`, "ok");
+    } catch (e) {
+      this._say("Didn't save: " + (e.message || e), "err");
+    }
+  }
+}
+def("charro-widgets-editor", CharroWidgetsEditor);
 
 /* ================================================ REMOTE LAYOUT EDITOR == */
 /*
