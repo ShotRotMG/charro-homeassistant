@@ -47,6 +47,8 @@ CHIPS_FILE = "_chips.json"
 # any of them in its own file - this is only what a room inherits when it
 # says nothing.
 HOUSE_FILE = "_house.json"
+# Widget sets and their slots, for the Home Assistant app's Custom widget.
+WIDGETS_FILE = "_widgets.json"
 # Where the full-page view of a room lives. A room key is appended, or
 # substituted for {room} if the path names it somewhere other than the end:
 # "/lovelace/room-{room}" works as well as "/d-charro".

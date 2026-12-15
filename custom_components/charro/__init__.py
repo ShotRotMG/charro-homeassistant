@@ -42,6 +42,9 @@ import homeassistant.util.dt as dt_util
 
 from .access import AccessError, CharroAccess
 from .wake import CharroWaker, async_wake, find_mac, mac_hex
+from .widgets import CharroWidgets
+
+WIDGET_PLATFORMS = ["sensor", "switch"]
 from .const import (
     BUNDLE,
     KEEP_QUIET_SECONDS,
@@ -59,6 +62,7 @@ from .const import (
     CHIPS_FILE,
     HOUSE_FILE,
     HOUSE_PAGE_BASE,
+    WIDGETS_FILE,
     NOTIFY_PLATFORMS,
     NOTIFY_ANDROID_IMPORTANCE,
     NOTIFY_ANDROID_CRITICAL_CHANNEL,
@@ -1201,6 +1205,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             EVENT_HOMEASSISTANT_STARTED, _wake_when_up
         )
 
+    # Widget slots: one entity each, for the phones' Custom widgets
+    async def _widgets_now() -> dict:
+        return (await hass.async_add_executor_job(_read_all, _rooms_dir(hass))).get("widgets") or {}
+
+    async def _notify_now() -> dict:
+        return await hass.async_add_executor_job(_read_notify, _rooms_dir(hass))
+
+    widgets = CharroWidgets(hass, _widgets_now, _notify_now)
+    store["widgets"] = widgets
+    await widgets.async_load()
+    await hass.config_entries.async_forward_entry_setups(entry, WIDGET_PLATFORMS)
+
     hass.services.async_register(
         DOMAIN, SERVICE_WAKE_SCREEN,
         functools.partial(_async_wake_screen, hass),
@@ -1230,6 +1246,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     websocket_api.async_register_command(hass, ws_get_snapshot)
     websocket_api.async_register_command(hass, ws_find_mac)
     websocket_api.async_register_command(hass, ws_harmony_commands)
+    websocket_api.async_register_command(hass, ws_save_widgets)
 
     # the version a browser should be running; get_rooms hands it over so a
     # page serving a cached older bundle can notice and say so
@@ -1263,6 +1280,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.services.async_remove(DOMAIN, SERVICE_VOLUME_STEP)
     hass.services.async_remove(DOMAIN, SERVICE_NOTIFY)
     hass.services.async_remove(DOMAIN, SERVICE_WAKE_SCREEN)
+    if store.pop("widgets", None) is not None:
+        await hass.config_entries.async_unload_platforms(entry, WIDGET_PLATFORMS)
     waker = store.pop("waker", None)
     if waker is not None:
         waker.stop()
@@ -1756,10 +1775,11 @@ def _read_all(path: str) -> dict[str, Any]:
     notify: dict[str, Any] = {}
     chips: dict[str, Any] = {}
     house: dict[str, Any] = {}
+    widgets: dict[str, Any] = {}
     bad: list[str] = []
     if not os.path.isdir(path):
         return {"rooms": rooms, "remotes": remotes, "notify": notify,
-                "chips": chips, "house": house, "bad": bad}
+                "chips": chips, "house": house, "widgets": widgets, "bad": bad}
     for name in sorted(os.listdir(path)):
         if not name.endswith(".json") or name.endswith(".tmp.json"):
             continue
@@ -1777,6 +1797,8 @@ def _read_all(path: str) -> dict[str, Any]:
             chips = data if isinstance(data, dict) else {}
         elif name == HOUSE_FILE:
             house = data if isinstance(data, dict) else {}
+        elif name == WIDGETS_FILE:
+            widgets = data if isinstance(data, dict) else {}
         elif not name.startswith("_") and isinstance(data, dict):
             key = name[:-5]
             # tolerate a file that wraps the room in its own key
@@ -1784,7 +1806,7 @@ def _read_all(path: str) -> dict[str, Any]:
                 data = data[key]
             rooms[key] = data
     return {"rooms": rooms, "remotes": remotes, "notify": notify,
-            "chips": chips, "house": house, "bad": bad}
+            "chips": chips, "house": house, "widgets": widgets, "bad": bad}
 
 
 def _read_notify(path: str) -> dict:
@@ -1885,6 +1907,30 @@ def _read_harmony(path: str) -> dict[str, list[str]]:
         except (OSError, ValueError):
             continue
     return out
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "charro/save_widgets", vol.Required("config"): dict}
+)
+@websocket_api.async_response
+async def ws_save_widgets(hass, connection, msg):
+    """Write the widget sets, then make, change and remove their entities.
+    Same writer as the rooms: snapshotted, replaced atomically."""
+    path = _rooms_dir(hass)
+    key = WIDGETS_FILE[:-5]
+    try:
+        await hass.async_add_executor_job(_write_room, path, key, msg["config"])
+    except OSError as err:
+        connection.send_error(msg["id"], "write_failed", str(err))
+        return
+    mgr = hass.data.get(DOMAIN, {}).get("widgets")
+    if mgr is not None:
+        await mgr.async_load()
+        for s in {sp["set"] for sp in mgr.specs.values()}:
+            mgr.request_push(s)
+    connection.send_result(msg["id"], {"path": os.path.join(path, WIDGETS_FILE),
+                                       "entities": sorted(e.entity_id for e in mgr.entities.values() if e.entity_id) if mgr else []})
 
 
 @websocket_api.require_admin
